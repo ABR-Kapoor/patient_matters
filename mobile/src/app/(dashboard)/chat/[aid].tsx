@@ -11,6 +11,9 @@ import {
   ActivityIndicator,
   Image,
   Keyboard,
+  Modal,
+  TouchableWithoutFeedback,
+  Alert,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
@@ -24,6 +27,11 @@ import {
   AlertCircle,
   FileText,
   User,
+  RefreshCw,
+  ChevronRight,
+  ShieldCheck,
+  AlertTriangle,
+  X,
 } from 'lucide-react-native';
 import { useAuthToken, usePatientIdentity } from '../../../hooks/stubs';
 import { fetchWithAuth } from '../../../lib/fetchWithAuth';
@@ -87,6 +95,60 @@ export default function AppointmentChatScreen() {
   const [statusMessage, setStatusMessage] = useState('');
 
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+
+  const [isCallSheetVisible, setIsCallSheetVisible] = useState(false);
+  const [modeStep, setModeStep] = useState<'menu' | 'confirm_mode'>('menu');
+  const [changingMode, setChangingMode] = useState(false);
+  const [modeTarget, setModeTarget] = useState<'online' | 'offline'>('offline');
+  const [dismissedRequestId, setDismissedRequestId] = useState<string | null>(null);
+
+  const currentMode: 'online' | 'offline' = (appointmentInfo?.mode === 'offline' || appointmentInfo?.mode === 'in_person') ? 'offline' : 'online';
+
+  const pendingDoctorRequest = React.useMemo(() => {
+    if (dismissedRequestId) return null;
+    const reqMsg = [...messages].reverse().find(
+      (m) =>
+        m.sender_role === 'doctor' &&
+        (m.content.includes('has requested to change the consultation mode') ||
+         m.content.includes('[MODE_CHANGE_REQUESTED'))
+    );
+    if (!reqMsg) return null;
+    const wantsOnline = reqMsg.content.toLowerCase().includes('online');
+    const targetMode: 'online' | 'offline' = wantsOnline ? 'online' : 'offline';
+    if (targetMode === currentMode) return null;
+    return { id: reqMsg.message_id, targetMode };
+  }, [messages, currentMode, dismissedRequestId]);
+
+  const handleConfirmModeChange = async (target: 'online' | 'offline') => {
+    if (!aid || !token || changingMode) return;
+    setChangingMode(true);
+    try {
+      const res = await fetchWithAuth(`/api/appointments/${aid}/mode`, token, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'confirm', targetMode: target }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        setAppointmentInfo((prev: any) => ({
+          ...prev,
+          mode: target,
+        }));
+        setIsCallSheetVisible(false);
+        setModeStep('menu');
+        Alert.alert(
+          'Mode Updated',
+          `Consultation mode successfully switched to ${target === 'online' ? 'Online Video' : 'In-Clinic (Offline)'}.`
+        );
+        void fetchMessages(false);
+      } else {
+        Alert.alert('Error', data?.error || 'Failed to update consultation mode.');
+      }
+    } catch (err: any) {
+      Alert.alert('Error', err.message || 'Network error updating mode.');
+    } finally {
+      setChangingMode(false);
+    }
+  };
 
   useEffect(() => {
     const showSub = Keyboard.addListener(
@@ -344,22 +406,62 @@ export default function AppointmentChatScreen() {
           </View>
         </View>
 
-        {(appointmentInfo?.call_available ?? appointmentInfo?.callAvailable) && (
-          <TouchableOpacity
-            style={[styles.callActionButton, startingCall && { opacity: 0.7 }]}
-            onPress={() => { void handleStartCall(); }}
-            activeOpacity={0.8}
-            disabled={startingCall}
-          >
-            {startingCall ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <Video size={18} color="#FFFFFF" />
-            )}
-            <Text style={styles.callActionText}>{session?.aid === aid && session.status === 'active' ? 'Rejoin' : 'Call'}</Text>
-          </TouchableOpacity>
-        )}
+        <TouchableOpacity
+          style={[styles.callActionButton, startingCall && { opacity: 0.7 }]}
+          onPress={() => {
+            setModeStep('menu');
+            setIsCallSheetVisible(true);
+          }}
+          activeOpacity={0.8}
+          accessibilityLabel="Consultation and Call Options"
+          disabled={startingCall}
+        >
+          {startingCall ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <Phone size={16} color="#FFFFFF" />
+          )}
+          <Text style={styles.callActionText}>
+            {session?.aid === aid && session.status === 'active' ? 'Rejoin' : 'Call'}
+          </Text>
+        </TouchableOpacity>
       </View>
+
+      {/* Floating banner when Doctor requested mode change requiring patient confirmation */}
+      {pendingDoctorRequest && (
+        <View style={styles.floatingRequestBanner}>
+          <View style={styles.floatingRequestIconWrapper}>
+            <AlertTriangle size={18} color="#B45309" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.floatingRequestTitle}>Doctor Requested Mode Change</Text>
+            <Text style={styles.floatingRequestBody}>
+              Dr. requested switching to {pendingDoctorRequest.targetMode === 'online' ? 'Online Video' : 'In-Clinic (Offline)'}. Patient confirmation required.
+            </Text>
+            <View style={styles.floatingRequestActionRow}>
+              <TouchableOpacity
+                style={styles.floatingConfirmButton}
+                onPress={() => void handleConfirmModeChange(pendingDoctorRequest.targetMode)}
+                disabled={changingMode}
+                activeOpacity={0.8}
+              >
+                {changingMode ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.floatingConfirmText}>Confirm & Switch</Text>
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.floatingDismissButton}
+                onPress={() => setDismissedRequestId(pendingDoctorRequest.id)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.floatingDismissText}>Dismiss</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      )}
 
       {/* Body Area */}
       <KeyboardAvoidingView
@@ -465,6 +567,193 @@ export default function AppointmentChatScreen() {
           </View>
         )}
       </KeyboardAvoidingView>
+
+      {/* Rapido-Style Consultation & Call Bottom Sheet */}
+      <Modal
+        visible={isCallSheetVisible}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => setIsCallSheetVisible(false)}
+      >
+        <TouchableWithoutFeedback onPress={() => setIsCallSheetVisible(false)}>
+          <View style={styles.modalBackdrop}>
+            <TouchableWithoutFeedback onPress={(e) => e.stopPropagation()}>
+              <View style={styles.rapidoSheetContainer}>
+                {/* Drag Handle Bar */}
+                <View style={styles.rapidoGrabHandle} />
+
+                {modeStep === 'menu' ? (
+                  <>
+                    {/* Header */}
+                    <View style={styles.rapidoHeaderRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.rapidoSheetTitle}>Consultation Options</Text>
+                        <Text style={styles.rapidoSheetSubtitle}>
+                          {appointmentInfo?.doctorName || 'Doctor'}
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.rapidoModeBadge,
+                          {
+                            backgroundColor:
+                              currentMode === 'online' ? '#ECFDF5' : '#EFF6FF',
+                          },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.rapidoModeDot,
+                            {
+                              backgroundColor:
+                                currentMode === 'online' ? '#10B981' : '#3B82F6',
+                            },
+                          ]}
+                        />
+                        <Text
+                          style={[
+                            styles.rapidoModeText,
+                            {
+                              color:
+                                currentMode === 'online' ? '#047857' : '#1D4ED8',
+                            },
+                          ]}
+                        >
+                          {currentMode === 'online'
+                            ? 'Online Video'
+                            : 'In-Clinic (Offline)'}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {/* Option 1: Call Doctor */}
+                    <TouchableOpacity
+                      style={styles.rapidoOptionCard}
+                      onPress={() => {
+                        setIsCallSheetVisible(false);
+                        void handleStartCall();
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <View
+                        style={[
+                          styles.rapidoOptionIconCircle,
+                          { backgroundColor: COLORS.primaryLight },
+                        ]}
+                      >
+                        <Video size={20} color={COLORS.primary} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.rapidoOptionTitle}>
+                          {session?.aid === aid && session.status === 'active'
+                            ? 'Rejoin Video Call'
+                            : 'Call Doctor'}
+                        </Text>
+                        <Text style={styles.rapidoOptionSubtitle}>
+                          Start instant video/audio consultation with doctor
+                        </Text>
+                      </View>
+                      <ChevronRight size={18} color="#94A3B8" />
+                    </TouchableOpacity>
+
+                    {/* Option 2: Change Consultation */}
+                    <TouchableOpacity
+                      style={styles.rapidoOptionCard}
+                      onPress={() => {
+                        setModeTarget(currentMode === 'online' ? 'offline' : 'online');
+                        setModeStep('confirm_mode');
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <View
+                        style={[
+                          styles.rapidoOptionIconCircle,
+                          { backgroundColor: '#FEF3C7' },
+                        ]}
+                      >
+                        <RefreshCw size={20} color="#D97706" />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.rapidoOptionTitle}>Change Consultation</Text>
+                        <Text style={styles.rapidoOptionSubtitle}>
+                          Switch mode to{' '}
+                          {currentMode === 'online'
+                            ? 'In-Clinic (Offline)'
+                            : 'Online Video'}
+                        </Text>
+                      </View>
+                      <ChevronRight size={18} color="#94A3B8" />
+                    </TouchableOpacity>
+
+                    {/* Option 3: Cancel */}
+                    <TouchableOpacity
+                      style={styles.rapidoCancelButton}
+                      onPress={() => setIsCallSheetVisible(false)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.rapidoCancelButtonText}>Cancel</Text>
+                    </TouchableOpacity>
+                  </>
+                ) : (
+                  /* Mode Confirmation Step */
+                  <View style={styles.confirmationStepContainer}>
+                    <View style={styles.confirmationIconCircle}>
+                      <ShieldCheck size={32} color={COLORS.primary} />
+                    </View>
+                    <Text style={styles.confirmationHeading}>
+                      Confirm Mode Change
+                    </Text>
+                    <Text style={styles.confirmationPrompt}>
+                      Are you sure you want to change your consultation mode from{' '}
+                      <Text style={{ fontFamily: FONTS.bold, color: COLORS.text }}>
+                        {currentMode === 'online' ? 'Online Video' : 'In-Clinic'}
+                      </Text>{' '}
+                      to{' '}
+                      <Text style={{ fontFamily: FONTS.bold, color: COLORS.primary }}>
+                        {modeTarget === 'online' ? 'Online Video' : 'In-Clinic (Offline)'}
+                      </Text>
+                      ?
+                    </Text>
+
+                    <View style={styles.confirmationNoticeBox}>
+                      <AlertCircle size={16} color="#B45309" style={{ marginTop: 2, marginRight: 8 }} />
+                      <Text style={styles.confirmationNoticeText}>
+                        Without your confirmation, consultation mode will not be changed.
+                      </Text>
+                    </View>
+
+                    <TouchableOpacity
+                      style={styles.confirmActionButton}
+                      onPress={() => void handleConfirmModeChange(modeTarget)}
+                      disabled={changingMode}
+                      activeOpacity={0.8}
+                    >
+                      {changingMode ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Text style={styles.confirmActionButtonText}>
+                          Confirm & Switch to{' '}
+                          {modeTarget === 'online' ? 'Online Video' : 'In-Clinic'}
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.keepModeButton}
+                      onPress={() => setModeStep('menu')}
+                      disabled={changingMode}
+                    >
+                      <Text style={styles.keepModeButtonText}>
+                        Keep {currentMode === 'online' ? 'Online Video' : 'In-Clinic'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -745,5 +1034,236 @@ const styles = StyleSheet.create({
   },
   sendButtonDisabled: {
     backgroundColor: '#9CA3AF',
+  },
+  // Floating Doctor Request Banner
+  floatingRequestBanner: {
+    flexDirection: 'row',
+    backgroundColor: '#FFFBEB',
+    borderBottomWidth: 1,
+    borderBottomColor: '#FDE68A',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  floatingRequestIconWrapper: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#FEF3C7',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 10,
+    marginTop: 2,
+  },
+  floatingRequestTitle: {
+    fontSize: 13,
+    fontFamily: FONTS.bold,
+    color: '#92400E',
+    marginBottom: 2,
+  },
+  floatingRequestBody: {
+    fontSize: 12,
+    fontFamily: FONTS.regular,
+    color: '#B45309',
+    lineHeight: 17,
+  },
+  floatingRequestActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 8,
+  },
+  floatingConfirmButton: {
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  floatingConfirmText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontFamily: FONTS.bold,
+  },
+  floatingDismissButton: {
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  floatingDismissText: {
+    color: '#64748B',
+    fontSize: 12,
+    fontFamily: FONTS.medium,
+  },
+  // Rapido Bottom Sheet Styles
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    justifyContent: 'flex-end',
+  },
+  rapidoSheetContainer: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: Platform.OS === 'ios' ? 36 : 24,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 10,
+    elevation: 8,
+  },
+  rapidoGrabHandle: {
+    width: 44,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: '#E2E8F0',
+    alignSelf: 'center',
+    marginBottom: 16,
+  },
+  rapidoHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 18,
+  },
+  rapidoSheetTitle: {
+    fontSize: 18,
+    fontFamily: FONTS.bold,
+    color: '#0F172A',
+  },
+  rapidoSheetSubtitle: {
+    fontSize: 13,
+    fontFamily: FONTS.medium,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  rapidoModeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+  },
+  rapidoModeDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    marginRight: 6,
+  },
+  rapidoModeText: {
+    fontSize: 12,
+    fontFamily: FONTS.bold,
+  },
+  rapidoOptionCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 12,
+  },
+  rapidoOptionIconCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 14,
+  },
+  rapidoOptionTitle: {
+    fontSize: 15,
+    fontFamily: FONTS.bold,
+    color: '#0F172A',
+    marginBottom: 2,
+  },
+  rapidoOptionSubtitle: {
+    fontSize: 12,
+    fontFamily: FONTS.regular,
+    color: '#64748B',
+  },
+  rapidoCancelButton: {
+    backgroundColor: '#F1F5F9',
+    borderRadius: 16,
+    paddingVertical: 14,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  rapidoCancelButtonText: {
+    fontSize: 15,
+    fontFamily: FONTS.bold,
+    color: '#475569',
+  },
+  confirmationStepContainer: {
+    alignItems: 'center',
+    paddingVertical: 8,
+  },
+  confirmationIconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: COLORS.primaryLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  confirmationHeading: {
+    fontSize: 18,
+    fontFamily: FONTS.bold,
+    color: '#0F172A',
+    marginBottom: 6,
+  },
+  confirmationPrompt: {
+    fontSize: 14,
+    fontFamily: FONTS.regular,
+    color: '#475569',
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 16,
+  },
+  confirmationNoticeBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 20,
+    width: '100%',
+  },
+  confirmationNoticeText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: FONTS.medium,
+    color: '#92400E',
+    lineHeight: 18,
+  },
+  confirmActionButton: {
+    backgroundColor: COLORS.primary,
+    borderRadius: 16,
+    paddingVertical: 14,
+    width: '100%',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  confirmActionButtonText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontFamily: FONTS.bold,
+  },
+  keepModeButton: {
+    backgroundColor: '#F1F5F9',
+    borderRadius: 16,
+    paddingVertical: 12,
+    width: '100%',
+    alignItems: 'center',
+  },
+  keepModeButtonText: {
+    color: '#64748B',
+    fontSize: 14,
+    fontFamily: FONTS.medium,
   },
 });
