@@ -5,7 +5,7 @@ import { Slot, useRouter, useSegments } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import * as SplashScreen from 'expo-splash-screen';
 import React, { useEffect } from 'react';
-import { ActivityIndicator, View, Platform, Text } from 'react-native';
+import { ActivityIndicator, View, Platform, Text, AppState } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import {
   configureDoseNotifications,
@@ -80,6 +80,17 @@ function RootLayoutNav() {
     if (!isLoaded || !isSignedIn) return;
     void registerPushNotifications(getToken);
     return subscribeToPushTokenChanges(getToken);
+  }, [getToken, isLoaded, isSignedIn]);
+
+  // Push tokens can rotate while the app is killed, and a first registration
+  // can fail before the patient profile exists. Retry on every foreground so
+  // background/terminated delivery recovers without a reinstall.
+  useEffect(() => {
+    if (!isLoaded || !isSignedIn) return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void registerPushNotifications(getToken);
+    });
+    return () => subscription.remove();
   }, [getToken, isLoaded, isSignedIn]);
 
   // Tapping a dose reminder or lifecycle push opens the matching mobile route.

@@ -30,6 +30,8 @@ scratch/
 tsconfig.tsbuildinfo
 
 # Mobile build, cache, and dist exclusions
+metro_*.log
+run-mobile.bat
 mobile/dist-web/
 mobile/dist/
 mobile/web-build/

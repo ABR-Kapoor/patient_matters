@@ -2,8 +2,8 @@ import sql from '@/lib/db';
 import { formatDate } from '@/lib/formatDate';
 import {
     createNotificationOnce,
-    dispatchNotificationPush,
     NOTIFICATION_URLS,
+    notifyOnce,
     type CreateNotificationInput,
     type NotificationRow,
 } from './inApp';
@@ -18,7 +18,10 @@ function asDate(value: unknown): Date | null {
     return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function isRecent(value: unknown, minutes = 10): boolean {
+// Reconciliation is a fallback for events whose producer could not send the
+// push. A 24-hour window covers a full day offline without replaying months of
+// old notifications on first launch.
+function isRecent(value: unknown, minutes = 24 * 60): boolean {
     const date = asDate(value);
     if (!date) return false;
     return Date.now() - date.getTime() <= minutes * 60_000;
@@ -33,11 +36,11 @@ async function insertAndMaybePush(
     eventTime: unknown,
     notify: boolean,
 ): Promise<NotificationRow | null> {
-    const { notification, created } = await createNotificationOnce(sql, input);
-    if (created && notification && notify && isRecent(eventTime)) {
-        await dispatchNotificationPush(notification);
-    }
-    return notification;
+    const result = await notifyOnce({
+        ...input,
+        push: notify && isRecent(eventTime),
+    });
+    return result.notification;
 }
 
 async function adoptLegacyEventKey(

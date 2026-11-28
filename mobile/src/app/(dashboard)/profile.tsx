@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { User, Camera, ChevronRight, X, Globe, Check, LogOut } from 'lucide-react-native';
 import { Stack, useRouter } from 'expo-router';
 import { fetchWithAuth } from '../../lib/fetchWithAuth';
+import { registerPushNotifications } from '../../lib/pushNotifications';
 import { useAuthToken, usePatientIdentity } from '../../hooks/stubs';
 import { TranslatedText } from '../../components/TranslatedText';
 import { useLanguage } from '../../lib/LanguageContext';
@@ -79,7 +80,7 @@ const TagInput = ({ tags, onChange, placeholder }: { tags: string[], onChange: (
 
 export default function ProfilePage() {
   const router = useRouter();
-  const { signOut } = useAuth();
+  const { signOut, getToken } = useAuth();
   const token = useAuthToken();
   const { locale, setLocale, locales, localeInfo } = useLanguage();
   const { data: identity, isLoading: isIdentityLoading } = usePatientIdentity(token);
@@ -136,7 +137,12 @@ export default function ProfilePage() {
       const internalUid = user?.uid || uid;
       const response = await fetchWithAuth('/api/patient/profile', token, { method: 'PATCH', body: JSON.stringify({ uid: internalUid, user, patient }) });
       const data = await response.json();
-      if (data.success) { showToast('Profile Updated', 'Your profile details have been saved successfully.'); } 
+      if (data.success) {
+        // The patient row is now guaranteed to exist, so retry a token
+        // registration that may have failed during sign-in/onboarding.
+        await registerPushNotifications(getToken);
+        showToast('Profile Updated', 'Your profile details have been saved successfully.');
+      }
       else { showAlert('Update Failed', data.error || 'Failed to update profile'); }
     } catch (err) { showAlert('Network Error', 'Please check your connection and try again.'); } 
     finally { setSaving(false); }

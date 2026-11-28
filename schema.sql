@@ -2793,6 +2793,44 @@ CREATE POLICY public_users_update_own ON public.users FOR UPDATE TO authenticate
 
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 
+
+--
+-- Name: push_tokens; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.push_tokens (
+    token text NOT NULL,
+    uid uuid NOT NULL,
+    platform character varying(20) DEFAULT 'unknown'::character varying NOT NULL,
+    device_name text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT push_tokens_pkey PRIMARY KEY (token),
+    CONSTRAINT push_tokens_platform_check CHECK (((platform)::text = ANY ((ARRAY['ios'::character varying, 'android'::character varying, 'web'::character varying, 'unknown'::character varying])::text[]))),
+    CONSTRAINT push_tokens_uid_fkey FOREIGN KEY (uid) REFERENCES public.users(uid) ON DELETE CASCADE
+);
+
+
+--
+-- Name: push_tokens_uid_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX push_tokens_uid_idx ON public.push_tokens USING btree (uid);
+
+
+--
+-- Name: notifications_uid_event_key_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX notifications_uid_event_key_uniq ON public.notifications USING btree (uid, ((metadata ->> 'event_key'::text))) WHERE (metadata ? 'event_key'::text);
+
+
+--
+-- Name: notifications_uid_created_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX notifications_uid_created_at_idx ON public.notifications USING btree (uid, created_at DESC);
+
 --
 -- PostgreSQL database dump complete
 --

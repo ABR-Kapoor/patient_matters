@@ -82,6 +82,14 @@ async function sendChunk(tokens: string[], message: PushMessage): Promise<ExpoTi
         .filter((token): token is string => Boolean(token));
 
     await removeInvalidTokens(invalid);
+
+    const fatal = tickets.find(
+        (ticket) => ticket.status === 'error' && ticket.details?.error !== 'DeviceNotRegistered',
+    );
+    if (fatal) {
+        throw new Error(fatal.message || `Expo push rejected: ${fatal.details?.error || 'unknown error'}`);
+    }
+
     return tickets;
 }
 
@@ -90,14 +98,18 @@ export async function sendPushToTokens(tokens: string[], message: PushMessage): 
     if (validTokens.length === 0) return [];
 
     const tickets: ExpoTicket[] = [];
+    const errors: unknown[] = [];
     for (let index = 0; index < validTokens.length; index += PUSH_CHUNK_SIZE) {
         const chunk = validTokens.slice(index, index + PUSH_CHUNK_SIZE);
         try {
             tickets.push(...await sendChunk(chunk, message));
         } catch (error) {
+            errors.push(error);
             console.error('[push] Expo send failed:', error);
         }
     }
+
+    if (errors.length > 0 && tickets.length === 0) throw errors[0];
     return tickets;
 }
 
