@@ -5,6 +5,7 @@ import {
     dispatchNotificationPush,
     DOCTOR_PUSH_CHANNEL,
     NOTIFICATION_URLS,
+    notifyOnce,
     PATIENT_PUSH_CHANNEL,
     type NotificationRow,
 } from '@/lib/shared/notifications/inApp';
@@ -286,13 +287,15 @@ async function reconcileOpenSessions(uid: string): Promise<void> {
             : 'Your consultation call has ended.';
 
         try {
-            const result = await createNotificationOnce(sql, {
+            await notifyOnce({
                 uid,
                 title,
                 body,
                 type: 'appointment',
                 actionUrl: NOTIFICATION_URLS.appointments,
                 eventKey: `call:${row.id}:${row.event}`,
+                push: true,
+                pushChannelId: pushChannel,
                 metadata: {
                     call_session_id: row.id,
                     appointment_id: row.aid,
@@ -301,9 +304,6 @@ async function reconcileOpenSessions(uid: string): Promise<void> {
                     push_channel: pushChannel,
                 },
             });
-            if (result.notification) {
-                await dispatchNotificationPush(result.notification);
-            }
         } catch (notifError) {
             console.error('[CallSessions] call reconciliation notification failed:', notifError);
         }

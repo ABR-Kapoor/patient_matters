@@ -18,7 +18,7 @@ export async function GET() {
         if (!auth.ok) return auth.response;
 
         try {
-            await syncLifecycleNotifications(auth.data.uid, auth.data.pid);
+            await syncLifecycleNotifications(auth.data.uid, auth.data.pid, { notify: true });
             await syncDueDoseNotifications(auth.data.uid, auth.data.pid);
         } catch (syncErr) {
             console.error('Failed to sync notifications:', syncErr);

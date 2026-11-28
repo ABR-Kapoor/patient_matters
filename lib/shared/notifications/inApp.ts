@@ -63,6 +63,9 @@ export const NOTIFICATION_URLS = {
     videoCall: (aid: string) => `/dashboard/video-call/${aid}`,
 } as const;
 
+const PUSH_DISPATCHED_AT_KEY = 'push_dispatched_at';
+const PUSH_CLAIM_TOKEN_KEY = 'push_claim_token';
+
 export async function createNotificationOnce(
     db: any,
     input: CreateNotificationInput,
@@ -88,8 +91,64 @@ export async function createNotificationOnce(
         RETURNING *
     `;
 
-    const notification = (rows[0] as NotificationRow | undefined) || null;
-    return { notification, created: Boolean(notification) };
+    const createdNotification = (rows[0] as NotificationRow | undefined) || null;
+    if (createdNotification) return { notification: createdNotification, created: true };
+
+    // A GET/reconciliation can create the row before the event producer sends
+    // the push. Return the existing row so notifyOnce can still dispatch it.
+    const existing = await db`
+        SELECT *
+        FROM notifications
+        WHERE uid = ${input.uid}
+          AND metadata ->> 'event_key' = ${input.eventKey}
+        ORDER BY created_at DESC
+        LIMIT 1
+    `;
+    return {
+        notification: (existing[0] as NotificationRow | undefined) || null,
+        created: false,
+    };
+}
+
+async function claimPushDispatch(
+    db: any,
+    notificationId: string,
+    channelId: string,
+): Promise<{ notification: NotificationRow; claimToken: string } | null> {
+    const claimToken = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const rows = await db`
+        UPDATE notifications
+        SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+            ${PUSH_DISPATCHED_AT_KEY}, ${new Date().toISOString()},
+            ${PUSH_CLAIM_TOKEN_KEY}, ${claimToken},
+            'push_channel', ${channelId}
+        )
+        WHERE notification_id = ${notificationId}
+          AND COALESCE(metadata ->> ${PUSH_DISPATCHED_AT_KEY}, '') = ''
+        RETURNING *
+    `;
+
+    const notification = rows[0] as NotificationRow | undefined;
+    return notification ? { notification, claimToken } : null;
+}
+
+async function releasePushDispatch(
+    db: any,
+    notificationId: string,
+    claimToken: string,
+): Promise<void> {
+    try {
+        await db`
+            UPDATE notifications
+            SET metadata = COALESCE(metadata, '{}'::jsonb)
+                - ${PUSH_CLAIM_TOKEN_KEY}
+                - ${PUSH_DISPATCHED_AT_KEY}
+            WHERE notification_id = ${notificationId}
+              AND metadata ->> ${PUSH_CLAIM_TOKEN_KEY} = ${claimToken}
+        `;
+    } catch (error) {
+        console.error('[notifications] failed to release push claim:', error);
+    }
 }
 
 export async function dispatchNotificationPush(
@@ -99,28 +158,39 @@ export async function dispatchNotificationPush(
     const metadata = notification.metadata || {};
     const resolvedChannel = channelId
         || (typeof metadata.push_channel === 'string' ? metadata.push_channel : PATIENT_PUSH_CHANNEL);
-    const url = notification.action_url
-        || (metadata.aid ? NOTIFICATION_URLS.videoCall(String(metadata.aid)) : NOTIFICATION_URLS.notifications);
+    const claimed = await claimPushDispatch(sql, notification.notification_id, resolvedChannel);
+    if (!claimed) return;
 
-    await sendPushToUid(notification.uid, {
-        title: notification.title,
-        body: notification.body,
-        channelId: resolvedChannel,
-        data: {
-            url,
-            notification_id: notification.notification_id,
-            type: notification.type,
-            aid: metadata.aid || metadata.appointment_id || null,
-            event_key: metadata.event_key || null,
-        },
-    });
+    const claimedMetadata = claimed.notification.metadata || {};
+    const url = claimed.notification.action_url
+        || (claimedMetadata.aid
+            ? NOTIFICATION_URLS.videoCall(String(claimedMetadata.aid))
+            : NOTIFICATION_URLS.notifications);
+
+    try {
+        await sendPushToUid(claimed.notification.uid, {
+            title: claimed.notification.title,
+            body: claimed.notification.body,
+            channelId: resolvedChannel,
+            data: {
+                url,
+                notification_id: claimed.notification.notification_id,
+                type: claimed.notification.type,
+                aid: claimedMetadata.aid || claimedMetadata.appointment_id || null,
+                event_key: claimedMetadata.event_key || null,
+            },
+        });
+    } catch (error) {
+        await releasePushDispatch(sql, notification.notification_id, claimed.claimToken);
+        throw error;
+    }
 }
 
 export async function notifyOnce(
     input: CreateNotificationInput,
 ): Promise<{ notification: NotificationRow | null; created: boolean }> {
     const result = await createNotificationOnce(sql, input);
-    if (result.created && result.notification && input.push !== false) {
+    if (result.notification && input.push !== false) {
         await dispatchNotificationPush(result.notification, input.pushChannelId);
     }
     return result;
