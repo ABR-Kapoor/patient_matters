@@ -192,6 +192,7 @@ export async function syncDoseNotifications(records: DoseRecord[]): Promise<void
           body: `Time for ${record.medicine_name}${dosage}`,
           sound: true,
           priority: n.AndroidNotificationPriority.HIGH,
+          color: '#048256',
           data: { url: DOSE_TAP_URL, adherenceId: record.adherence_id },
         },
         trigger: {

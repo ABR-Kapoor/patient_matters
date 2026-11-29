@@ -10,6 +10,8 @@ export interface PushMessage {
     data?: Record<string, unknown>;
     sound?: 'default' | null;
     channelId?: string;
+    icon?: string;
+    color?: string;
 }
 
 interface ExpoTicket {
@@ -48,6 +50,8 @@ async function sendChunk(tokens: string[], message: PushMessage): Promise<ExpoTi
         body: message.body,
         sound: message.sound === null ? null : (message.sound || 'default'),
         priority: 'high',
+        icon: message.icon || 'notification_icon',
+        color: message.color || (message.channelId?.includes('doctor') ? '#208AEF' : '#048256'),
         ...(message.channelId ? { channelId: message.channelId } : {}),
         data: message.data || {},
     }));
