@@ -25,6 +25,9 @@ export interface NotificationMetadata {
     prescription_id?: string | null;
     call_session_id?: string | null;
     refund_id?: string | null;
+    message_id?: string | null;
+    sender_role?: string | null;
+    media_url?: string | null;
     [key: string]: unknown;
 }
 
@@ -61,6 +64,8 @@ export const NOTIFICATION_URLS = {
     notifications: '/dashboard/notifications',
     profile: '/dashboard/profile',
     videoCall: (aid: string) => `/dashboard/video-call/${aid}`,
+    chat: (aid: string) => `/dashboard/chat/${aid}`,
+    doctorChat: (aid: string) => `/chat/${aid}`,
 } as const;
 
 const PUSH_DISPATCHED_AT_KEY = 'push_dispatched_at';

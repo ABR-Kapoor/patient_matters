@@ -24,7 +24,8 @@
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
-        "foregroundImage": "./assets/images/app-icon.png"
+        "foregroundImage": "./assets/images/app-icon.png",
+        "monochromeImage": "./assets/images/notification-icon.png"
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.anonymous.aurasutrapatient",
@@ -47,6 +48,10 @@
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ]
     },
+    "notification": {
+      "icon": "./assets/images/notification-icon.png",
+      "color": "#048256"
+    },
     "web": {
       "output": "static",
       "favicon": "./assets/images/favicon.png"
@@ -61,8 +66,9 @@
       [
         "expo-notifications",
         {
-          "defaultChannel": "patient-updates-v2",
-          "color": "#048256"
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#048256",
+          "defaultChannel": "patient-updates-v2"
         }
       ],
       "./plugins/withCleartextTraffic",

@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
 import sql from '@/lib/db';
 import { requireSessionUser } from '@/lib/authz';
+import {
+    DOCTOR_PUSH_CHANNEL,
+    NOTIFICATION_URLS,
+    notifyOnce,
+    PATIENT_PUSH_CHANNEL,
+} from '@/lib/shared/notifications/inApp';
 
 export async function GET(
   req: Request,
@@ -147,8 +153,8 @@ export async function POST(
     const [appointment] = await sql`
       SELECT 
         a.aid, a.status,
-        p.pid, pu.uid as patient_uid,
-        d.did, du.uid as doctor_uid
+        p.pid, pu.uid as patient_uid, pu.name as patient_name, pu.profile_image_url as patient_image,
+        d.did, du.uid as doctor_uid, du.name as doctor_name, du.profile_image_url as doctor_image
       FROM appointments a
       JOIN patients p ON a.pid = p.pid
       JOIN users pu ON p.uid = pu.uid
@@ -187,6 +193,51 @@ export async function POST(
       )
       RETURNING message_id, aid, sender_uid, sender_role, content, media_url, created_at, read_at
     `;
+
+    try {
+      const recipientUid = isPatient ? appointment.doctor_uid : appointment.patient_uid;
+      const recipientIsDoctor = isPatient;
+      const rawSenderName = user.name
+        || (senderRole === 'doctor' ? appointment.doctor_name : appointment.patient_name)
+        || 'Someone';
+      const senderName = senderRole === 'doctor' && !/^dr\.?\s+/i.test(rawSenderName)
+        ? `Dr. ${rawSenderName}`
+        : rawSenderName;
+      const senderImage = senderRole === 'doctor' ? appointment.doctor_image : appointment.patient_image;
+
+      if (recipientUid && newMessage?.message_id) {
+        await notifyOnce({
+          uid: recipientUid,
+          title: `New Message from ${senderName}`,
+          body: content ? content.slice(0, 140) : 'Sent an attachment',
+          type: 'general',
+          actionUrl: recipientIsDoctor
+            ? NOTIFICATION_URLS.doctorChat(String(aid))
+            : NOTIFICATION_URLS.chat(String(aid)),
+          eventKey: `chat:${String(aid)}:${String(newMessage.message_id)}`,
+          push: true,
+          pushChannelId: recipientIsDoctor ? DOCTOR_PUSH_CHANNEL : PATIENT_PUSH_CHANNEL,
+          metadata: {
+            kind: 'chat',
+            message_id: String(newMessage.message_id),
+            aid: String(aid),
+            appointment_id: String(aid),
+            pid: appointment.pid,
+            did: appointment.did,
+            sender_uid: user.uid,
+            sender_role: senderRole,
+            doctor_name: senderRole === 'doctor' ? senderName : null,
+            patient_name: senderRole === 'patient' ? senderName : null,
+            image_url: senderImage || null,
+            avatar_url: senderImage || null,
+            media_url: mediaUrl,
+            push_channel: recipientIsDoctor ? DOCTOR_PUSH_CHANNEL : PATIENT_PUSH_CHANNEL,
+          },
+        });
+      }
+    } catch (notifErr) {
+      console.error('[messages] chat notification failed:', notifErr);
+    }
 
     return NextResponse.json({
       success: true,
