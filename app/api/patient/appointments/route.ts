@@ -41,6 +41,14 @@ export async function GET() {
                        AND NOW() >= (((a.scheduled_date + a.scheduled_time) AT TIME ZONE 'Asia/Kolkata') - interval '10 minutes')
                    ) AS call_available,
                    NOW() AS server_time,
+                   (
+                       a.status = 'completed'
+                       OR EXISTS (SELECT 1 FROM chat_history_archives c WHERE c.aid = a.aid)
+                       OR EXISTS (
+                           SELECT 1 FROM prescriptions pr
+                           WHERE pr.aid = a.aid AND pr.sent_to_patient = true
+                       )
+                   ) AS chat_archived,
                    (rr.refund_id IS NOT NULL) as refund_requested,
                    r.review_id as my_review_id,
                    r.rating as my_review_rating,
@@ -123,6 +131,8 @@ export async function GET() {
                 callAvailable: Boolean(apt.call_available),
                 callOpensAt: apt.call_opens_at,
                 serverTime: apt.server_time,
+                chatArchived: Boolean(apt.chat_archived),
+                chat_archived: Boolean(apt.chat_archived),
                 // AURASUTRA-REVIEWS:appointments_my_review_shape
                 // null means "not rated yet"; the review is present even if the
                 // appointment was later reopened, so the client can offer an edit.

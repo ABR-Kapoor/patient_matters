@@ -150,7 +150,10 @@ export function CallProvider({ children }: { children: ReactNode }) {
     ) return;
     inFlightRef.current = true;
     try {
-      const response = await fetchWithAuth('/api/calls/active', getTokenRef.current);
+      const response = await fetchWithAuth('/api/calls/active', getTokenRef.current, {
+        timeoutMs: 45000,
+        logTimeout: false,
+      });
       if (!response.ok) throw new Error(`Active call poll failed (${response.status})`);
       const data = (await response.json()) as ActiveCallResponse;
       if (data.success === false) throw new Error(data.error || 'Active call poll failed');

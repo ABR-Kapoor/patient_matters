@@ -7,6 +7,7 @@ import { Search, User, MapPin, Sparkles, X, Award, ArrowRight, Stethoscope, Mic,
 import toast from 'react-hot-toast';
 import { useAuthToken } from '@/lib/auth-token-context';
 import { fetchWithAuth } from '@/lib/fetchWithAuth';
+import { filterVisibleDoctors } from '@/lib/doctorVisibility';
 import Loading from '@/app/components/Loading';
 import DoctorProfileModal from '@/app/dashboard/components/DoctorProfileModal';
 import { TranslatedText } from '@/app/components/TranslatedText';
@@ -117,7 +118,7 @@ export default function FindDoctorsPage() {
       const response = await fetchWithAuth('/api/doctors/find-all', token);
       const data = await response.json();
       if (data.success) {
-        const mapped = data.doctors || [];
+        const mapped = filterVisibleDoctors<Doctor>(data.doctors || []);
         setDoctors(mapped);
         setFilteredDoctors(mapped);
       } else if (isInitial) {
@@ -165,7 +166,7 @@ export default function FindDoctorsPage() {
       });
       const data = await res.json();
       if (data.success && data.doctors?.length > 0) {
-        setAiResults(data.doctors);
+        setAiResults(filterVisibleDoctors<AIDoctor>(data.doctors));
         setShowAIResults(true);
       } else {
         toast.error('No matching doctors found. Try different symptoms.');

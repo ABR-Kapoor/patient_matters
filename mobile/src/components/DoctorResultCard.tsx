@@ -9,13 +9,15 @@ import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Star, MapPin, Briefcase } from 'lucide-react-native';
 import { FONTS } from '../constants/theme';
 import { DoctorAvatar } from './DoctorAvatar';
+import { formatDistanceKm } from '../lib/locationSearch';
 
 interface DoctorResultCardProps {
   doctor: any;
   onPress: (doctor: any) => void;
+  showDistance?: boolean;
 }
 
-export function DoctorResultCard({ doctor, onPress }: DoctorResultCardProps) {
+export function DoctorResultCard({ doctor, onPress, showDistance = false }: DoctorResultCardProps) {
   const rawName = String(doctor?.user?.name || doctor?.name || 'Doctor');
   const docName = rawName.toLowerCase().startsWith('dr.') || rawName.toLowerCase().startsWith('dr ')
     ? rawName
@@ -36,6 +38,12 @@ export function DoctorResultCard({ doctor, onPress }: DoctorResultCardProps) {
   const totalReviewsRaw = doctor?.total_reviews ?? doctor?.reviewCount ?? doctor?.totalReviews ?? 0;
   const totalReviews = Number(totalReviewsRaw) || 0;
   const hasRating = avgRating != null && totalReviews > 0;
+
+  const rawDist = doctor?.distance_km;
+  const distanceLabel =
+    showDistance && rawDist != null && Number.isFinite(Number(rawDist))
+      ? formatDistanceKm(Number(rawDist))
+      : '';
 
   return (
     <TouchableOpacity style={styles.card} onPress={() => onPress(doctor)} activeOpacity={0.85}>
@@ -72,8 +80,14 @@ export function DoctorResultCard({ doctor, onPress }: DoctorResultCardProps) {
         </View>
       </View>
       <View style={styles.footer}>
-        <View>
+        <View style={styles.footerLeft}>
           <Text style={styles.fee}>{"\u20B9"}{fee}</Text>
+          {distanceLabel ? (
+            <View style={styles.distanceBadge} accessibilityLabel={`${distanceLabel} away`}>
+              <MapPin size={11} color="#048256" />
+              <Text style={styles.distanceText}>{distanceLabel}</Text>
+            </View>
+          ) : null}
         </View>
         <TouchableOpacity 
           style={styles.bookBtn}
@@ -104,7 +118,20 @@ const styles = StyleSheet.create({
   metaText: { fontSize: 12, color: '#6b7280', marginLeft: 4 },
   metaIcon: { marginLeft: 10 },
   footer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
+  footerLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   fee: { fontSize: 16, fontFamily: FONTS.bold, color: '#030315' },
+  distanceBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EDF7E3',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 8,
+    gap: 4,
+  },
+  distanceText: { fontSize: 11, fontFamily: FONTS.bold, color: '#048256' },
   ratingBadge: {
     flexDirection: 'row',
     alignItems: 'center',

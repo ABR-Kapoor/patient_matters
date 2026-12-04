@@ -49,8 +49,17 @@ export async function POST(request: NextRequest) {
             }, { status: 400 });
         }
 
-        // Verify doctor exists
-        const [doctorData] = await sql`SELECT did FROM doctors WHERE did = ${did}`;
+        // Verify doctor is approved and active
+        const [doctorData] = await sql`
+            SELECT d.did
+            FROM doctors d
+            JOIN users u ON u.uid = d.uid
+            WHERE d.did = ${did}
+              AND COALESCE(d.is_verified, false) = true
+              AND COALESCE(d.verification_rejected, false) = false
+              AND COALESCE(u.is_active, false) = true
+              AND u.role = 'doctor'
+        `;
 
         if (!doctorData) {
             return NextResponse.json({ error: 'Doctor not found' }, { status: 404 });
