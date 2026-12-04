@@ -13,6 +13,16 @@ export async function GET(request: NextRequest) {
         const pid = auth.data.pid;
         const prescription_id = request.nextUrl.searchParams.get('prescription_id');
 
+        // Lazily auto-skip overdue doses (> 6h) when patient loads adherence
+        await sql`
+            UPDATE medication_adherence
+            SET is_skipped = true, skip_reason = 'Auto-skipped after 6 hours'
+            WHERE pid = ${pid}
+              AND is_taken = false
+              AND is_skipped = false
+              AND (scheduled_date + scheduled_time) < NOW() - INTERVAL '6 hours'
+        `;
+
         let finalData: any[];
 
         if (prescription_id) {
