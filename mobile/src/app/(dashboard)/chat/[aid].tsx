@@ -11,7 +11,6 @@ import {
   ActivityIndicator,
   Image,
   Keyboard,
-  Linking,
   Modal,
   TouchableWithoutFeedback,
   Alert,
@@ -93,7 +92,6 @@ export default function AppointmentChatScreen() {
   const [inputContent, setInputContent] = useState('');
   const [appointmentInfo, setAppointmentInfo] = useState<any>(null);
   const [canChat, setCanChat] = useState(false);
-  const [chatArchived, setChatArchived] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
 
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
@@ -175,21 +173,7 @@ export default function AppointmentChatScreen() {
     try {
       const res = await fetchWithAuth(`/api/appointments/${aid}/messages`, token);
       const data = await res.json();
-      if (res.status === 403 && data?.error === 'CHAT_ARCHIVED') {
-        if (pollTimerRef.current) {
-          clearInterval(pollTimerRef.current);
-          pollTimerRef.current = null;
-        }
-        setChatArchived(true);
-        setCanChat(false);
-        setStatusMessage(
-          data?.message ||
-            'This consultation chat has been archived and is no longer available.'
-        );
-        return;
-      }
       if (data?.success) {
-        setChatArchived(false);
         const serverMessages: ChatMessage[] = data.messages || [];
         setMessages((prev) => {
           // Keep optimistic messages that haven't been reconciled yet
@@ -310,10 +294,6 @@ export default function AppointmentChatScreen() {
     });
 
     const patientImageUrl = identity?.profile_image_url || identity?.profileImageUrl || null;
-    const mediaUrl = item.media_url?.trim() || '';
-    const isImageAttachment =
-      /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(mediaUrl) ||
-      mediaUrl.startsWith('data:image/');
 
     return (
       <View
@@ -342,48 +322,14 @@ export default function AppointmentChatScreen() {
               {appointmentInfo?.doctorName || 'Doctor'}
             </Text>
           )}
-          {mediaUrl ? (
-            isImageAttachment ? (
-              <TouchableOpacity
-                onPress={() => Linking.openURL(mediaUrl)}
-                activeOpacity={0.9}
-                accessibilityLabel="Open image attachment"
-              >
-                <Image
-                  source={{ uri: mediaUrl }}
-                  style={styles.messageImage}
-                  resizeMode="cover"
-                />
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                onPress={() => Linking.openURL(mediaUrl)}
-                activeOpacity={0.8}
-                style={styles.attachmentRow}
-              >
-                <FileText size={16} color={isPatient ? '#fff' : COLORS.primary} />
-                <Text
-                  style={[
-                    styles.attachmentText,
-                    isPatient ? styles.bubbleTextPatient : styles.bubbleTextDoctor,
-                  ]}
-                >
-                  View attachment
-                </Text>
-              </TouchableOpacity>
-            )
-          ) : null}
-          {item.content ? (
-            <Text
-              style={[
-                styles.bubbleText,
-                isPatient ? styles.bubbleTextPatient : styles.bubbleTextDoctor,
-                mediaUrl ? { marginTop: 6 } : null,
-              ]}
-            >
-              {item.content}
-            </Text>
-          ) : null}
+          <Text
+            style={[
+              styles.bubbleText,
+              isPatient ? styles.bubbleTextPatient : styles.bubbleTextDoctor,
+            ]}
+          >
+            {item.content}
+          </Text>
           <View style={styles.bubbleMeta}>
             <Text
               style={[
@@ -440,7 +386,7 @@ export default function AppointmentChatScreen() {
           <View
             style={[
               styles.avatarStatusBadge,
-              { backgroundColor: chatArchived ? '#9CA3AF' : canChat ? '#10B981' : '#F59E0B' },
+              { backgroundColor: canChat ? '#10B981' : '#F59E0B' },
             ]}
           />
         </View>
@@ -451,9 +397,7 @@ export default function AppointmentChatScreen() {
           </Text>
           <View style={styles.statusIndicatorRow}>
             <Text style={styles.headerSubtitle}>
-              {chatArchived
-                ? 'Conversation Archived'
-                : appointmentInfo?.appointmentStatus === 'in_progress' || appointmentInfo?.status === 'in_progress'
+              {appointmentInfo?.appointmentStatus === 'in_progress' || appointmentInfo?.status === 'in_progress'
                 ? 'In Progress'
                 : canChat
                 ? 'Consultation Confirmed'
@@ -463,15 +407,14 @@ export default function AppointmentChatScreen() {
         </View>
 
         <TouchableOpacity
-          style={[styles.callActionButton, (startingCall || chatArchived) && { opacity: 0.5 }]}
+          style={[styles.callActionButton, startingCall && { opacity: 0.7 }]}
           onPress={() => {
-            if (chatArchived) return;
             setModeStep('menu');
             setIsCallSheetVisible(true);
           }}
           activeOpacity={0.8}
           accessibilityLabel="Consultation and Call Options"
-          disabled={startingCall || chatArchived}
+          disabled={startingCall}
         >
           {startingCall ? (
             <ActivityIndicator size="small" color="#FFFFFF" />
@@ -530,17 +473,6 @@ export default function AppointmentChatScreen() {
           <View style={styles.centerContainer}>
             <ActivityIndicator size="large" color={COLORS.primary} />
             <Text style={styles.loadingText}>Loading conversation...</Text>
-          </View>
-        ) : chatArchived ? (
-          <View style={styles.lockedContainer}>
-            <View style={styles.lockIconCircle}>
-              <ShieldCheck size={36} color={COLORS.primary} />
-            </View>
-            <Text style={styles.lockedTitle}>Conversation Archived</Text>
-            <Text style={styles.lockedSubtitle}>
-              {statusMessage ||
-                'This consultation chat has been archived and is no longer available.'}
-            </Text>
           </View>
         ) : !canChat ? (
           <View style={styles.lockedContainer}>
@@ -646,7 +578,7 @@ export default function AppointmentChatScreen() {
         <TouchableWithoutFeedback onPress={() => setIsCallSheetVisible(false)}>
           <View style={styles.modalBackdrop}>
             <TouchableWithoutFeedback onPress={(e) => e.stopPropagation()}>
-              <View style={[styles.rapidoSheetContainer, { paddingBottom: Math.max(insets.bottom, 16) + 16 }]}>
+              <View style={styles.rapidoSheetContainer}>
                 {/* Drag Handle Bar */}
                 <View style={styles.rapidoGrabHandle} />
 
@@ -1036,22 +968,6 @@ const styles = StyleSheet.create({
   },
   bubbleTextDoctor: {
     color: COLORS.text,
-  },
-  messageImage: {
-    width: 220,
-    height: 160,
-    borderRadius: 10,
-    backgroundColor: '#E5E7EB',
-  },
-  attachmentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  attachmentText: {
-    fontSize: 13,
-    fontFamily: FONTS.medium,
-    textDecorationLine: 'underline',
   },
   bubbleMeta: {
     flexDirection: 'row',
