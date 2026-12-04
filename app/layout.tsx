@@ -41,7 +41,7 @@ export default function RootLayout({
           variables: { 
             colorPrimary: '#22854a',
             colorBackground: '#ffffff',
-            colorText: '#0a2e1a',
+            colorForeground: '#0a2e1a',
             colorInputBackground: '#ffffff',
             colorInputText: '#0a2e1a',
             colorTextOnPrimaryBackground: '#ffffff',
