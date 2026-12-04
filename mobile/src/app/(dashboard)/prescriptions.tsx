@@ -121,7 +121,7 @@ export default function PrescriptionsPage() {
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
-      <Stack.Screen options={{ title: 'Prescriptions', headerStyle: { backgroundColor: COLORS.background }, headerShadowVisible: false, headerTintColor: COLORS.text, headerTitleStyle: { fontFamily: FONTS.bold } }} />
+      <Stack.Screen options={{ title: 'Prescriptions' }} />
 
       <ScrollView 
         contentContainerStyle={styles.scrollContent}
@@ -222,7 +222,12 @@ export default function PrescriptionsPage() {
               {prescription.instructions && (
                 <View style={styles.instructionsSection}>
                   <Text style={styles.sectionTitle}>General Instructions</Text>
-                  <MarkdownText style={styles.instructionsText}>{prescription.instructions}</MarkdownText>
+                  <MarkdownText style={styles.instructionsText}>
+                    {String(prescription.instructions).replace(
+                      /^\s*(?:#{1,4}\s*)?(?:\*\*|__)?\s*general\s+instructions\s*:?\s*(?:\*\*|__)?\s*:?\s*\n*/i,
+                      '',
+                    ).trim()}
+                  </MarkdownText>
                 </View>
               )}
             </View>

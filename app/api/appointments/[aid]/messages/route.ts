@@ -8,6 +8,17 @@ import {
     PATIENT_PUSH_CHANNEL,
 } from '@/lib/shared/notifications/inApp';
 
+function archivedChatResponse() {
+  return NextResponse.json(
+    {
+      success: false,
+      error: 'CHAT_ARCHIVED',
+      message: 'This consultation chat has been archived and is no longer available.',
+    },
+    { status: 403 },
+  );
+}
+
 export async function GET(
   req: Request,
   { params }: { params: Promise<{ aid: string }> }
@@ -33,6 +44,14 @@ export async function GET(
           AND NOW() >= (((a.scheduled_date + a.scheduled_time) AT TIME ZONE 'Asia/Kolkata') - interval '10 minutes')
         ) AS call_available,
         NOW() AS server_time,
+        (
+          a.status = 'completed'
+          OR EXISTS (SELECT 1 FROM chat_history_archives c WHERE c.aid = a.aid)
+          OR EXISTS (
+            SELECT 1 FROM prescriptions pr
+            WHERE pr.aid = a.aid AND pr.sent_to_patient = true
+          )
+        ) AS chat_archived,
         p.pid, pu.uid as patient_uid, pu.name as patient_name, pu.profile_image_url as patient_image,
         d.did, du.uid as doctor_uid, du.name as doctor_name, du.profile_image_url as doctor_image
       FROM appointments a
@@ -55,8 +74,12 @@ export async function GET(
       return NextResponse.json({ success: false, error: 'Unauthorized to view messages for this appointment' }, { status: 403 });
     }
 
-    // Only allow chat once appointment is confirmed or in progress (or completed)
-    const canChat = ['confirmed', 'in_progress', 'completed'].includes(appointment.status);
+    if (appointment.chat_archived) {
+      return archivedChatResponse();
+    }
+
+    // Only allow chat once appointment is confirmed or in progress.
+    const canChat = ['confirmed', 'in_progress'].includes(appointment.status);
 
     // Mark counterpart unread messages as read
     if (isDoctor) {
@@ -153,6 +176,14 @@ export async function POST(
     const [appointment] = await sql`
       SELECT 
         a.aid, a.status,
+        (
+          a.status = 'completed'
+          OR EXISTS (SELECT 1 FROM chat_history_archives c WHERE c.aid = a.aid)
+          OR EXISTS (
+            SELECT 1 FROM prescriptions pr
+            WHERE pr.aid = a.aid AND pr.sent_to_patient = true
+          )
+        ) AS chat_archived,
         p.pid, pu.uid as patient_uid, pu.name as patient_name, pu.profile_image_url as patient_image,
         d.did, du.uid as doctor_uid, du.name as doctor_name, du.profile_image_url as doctor_image
       FROM appointments a
@@ -173,6 +204,10 @@ export async function POST(
 
     if (!isPatient && !isDoctor) {
       return NextResponse.json({ success: false, error: 'Unauthorized to send message' }, { status: 403 });
+    }
+
+    if (appointment.chat_archived) {
+      return archivedChatResponse();
     }
 
     // Can only message if appointment is confirmed or in_progress

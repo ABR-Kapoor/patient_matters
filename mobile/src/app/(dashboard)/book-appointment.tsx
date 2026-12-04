@@ -7,6 +7,7 @@ import { AppDatePickerModal } from '../../components/AppDatePickerModal';
 import { AppTimePickerModal } from '../../components/AppTimePickerModal';
 import { useAuthToken, usePatientIdentity } from '../../hooks/stubs';
 import { fetchWithAuth } from '../../lib/fetchWithAuth';
+import { cleanDoctorList } from '../../lib/doctorList';
 import { DoctorAvatar } from '../../components/DoctorAvatar';
 import { useNotification } from '../../lib/NotificationContext';
 import WebView from 'react-native-webview';
@@ -82,7 +83,7 @@ if (did) {
           else if (data.doctors && Array.isArray(data.doctors)) list = data.doctors;
           else if (data.data && Array.isArray(data.data)) list = data.data;
 
-          const found = list.find((d: any) => d.did === did || d.id === did);
+          const found = cleanDoctorList(list).find((d: any) => d.did === did || d.id === did);
           // AURASUTRA-REVIEWS:real_rating_book_appointment
           // `rating` used to be `found?.avg_rating || '5.0'`, so an unrated doctor
           // displayed a perfect 5.0 on the booking screen. Keep the aggregate null
@@ -598,7 +599,7 @@ const styles = StyleSheet.create({
   input: { backgroundColor: COLORS.background, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12, fontSize: 14, fontFamily: FONTS.regular, color: COLORS.text, marginBottom: 16 },
   symptomsWrapper: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   symptomTag: { backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.background, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 12 },
-  symptomTagSelected: { backgroundColor: COLORS.primary, borderWidth: 0 },
+  symptomTagSelected: { backgroundColor: COLORS.primaryLight, borderWidth: 1, borderColor: COLORS.primary },
   symptomText: { fontSize: 13, fontFamily: FONTS.medium, color: COLORS.text },
   symptomTextSelected: { color: COLORS.text },
   

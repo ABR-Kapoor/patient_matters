@@ -1,19 +1,19 @@
 import React, { useRef, useState, useCallback, useEffect } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, Image, ImageBackground, TextInput, Modal, RefreshControl } from 'react-native';
-import { Bell, Search, Star, Heart, Activity, ChevronRight, Microscope, User, Mic, MicOff, Calendar, Pill, X, ArrowRight, Plus, Wallet } from 'lucide-react-native';
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, Image, ImageBackground, TextInput, Modal, RefreshControl, Platform, StatusBar } from 'react-native';
+import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
+import { Bell, Search, Star, Heart, Activity, ChevronRight, Microscope, User, Mic, Calendar, Pill, X, ArrowRight, Plus, Wallet, MapPin } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { DoctorProfileModal } from '../../components/DoctorProfileModal';
 import { DoctorResultCard } from '../../components/DoctorResultCard';
-import { useVoiceSearchContext } from '../../lib/VoiceSearchContext';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { StatusBar } from 'expo-status-bar';
+import { HealthHeaderPattern } from '../../components/HealthHeaderPattern';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchWithAuth } from '../../lib/fetchWithAuth';
 import { normalizeDoctorList, cleanDoctorList, MIN_SYMPTOM_LENGTH } from '../../lib/doctorList';
-import { useVoiceSearch } from '../../hooks/useVoiceSearch';
+import { getPatientLocation, sortDoctorsByLocation } from '../../lib/locationSearch';
 import { useAuthToken, usePatientIdentity } from '../../hooks/stubs';
+import { useVoiceSearchStore } from '../../store/voiceSearchStore';
 import { useNotificationFeed } from '../../components/NotificationFeedProvider';
 import { useFocusEffect } from 'expo-router';
-import { MedicineIcon3D } from '../../components/MedicineIcon3D';
 
 const COLORS = {
   primary: '#048256',     // Deep emerald green
@@ -36,7 +36,8 @@ const FONTS = {
 export default function Dashboard() {
   const searchInputRef = useRef<TextInput>(null);
   const router = useRouter();
-  const { voiceTranscript, clearTranscript, requestVoiceModal } = useVoiceSearchContext();
+  const insets = useSafeAreaInsets();
+  const openVoiceSearch = useVoiceSearchStore((state) => state.open);
   const token = useAuthToken();
   const { data: identity, isLoading: isIdentityLoading } = usePatientIdentity(token);
   const { unreadCount } = useNotificationFeed();
@@ -45,6 +46,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [doctors, setDoctors] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
+  const [adherencePercentage, setAdherencePercentage] = useState<number | null>(null);
   const [selectedDoctor, setSelectedDoctor] = useState<any | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [profileName, setProfileName] = useState<string>('');
@@ -57,7 +59,9 @@ export default function Dashboard() {
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [resultsVisible, setResultsVisible] = useState(false);
-  const currentSearchQuery = voiceTranscript ?? searchQuery;
+  const [isLocationSearch, setIsLocationSearch] = useState(false);
+  const [isLocating, setIsLocating] = useState(false);
+  const currentSearchQuery = searchQuery;
 
 
   const uidRef = useRef(uid);
@@ -77,10 +81,15 @@ export default function Dashboard() {
     }
     try {
       if (resolvedToken) {
-        const [profileRes, statRes, docRes] = await Promise.all([
+        const now = new Date();
+        const clientDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const clientTime = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:00`;
+
+        const [profileRes, statRes, docRes, adherenceRes] = await Promise.all([
           fetchWithAuth('/api/patient/profile', resolvedToken).catch(() => null),
           fetchWithAuth('/api/patient/dashboard', resolvedToken).catch(() => null),
           fetchWithAuth('/api/doctors/find-all', resolvedToken).catch(() => null),
+          fetchWithAuth(`/api/patient/adherence/stats?client_date=${clientDate}&client_time=${clientTime}`, resolvedToken).catch(() => null),
         ]);
 
         if (profileRes) {
@@ -102,7 +111,17 @@ export default function Dashboard() {
         if (docRes) {
           const docData = await docRes.json().catch(() => null);
           if (docData?.success && docData?.doctors) {
-            setDoctors(docData.doctors.slice(0, 3));
+            setDoctors(cleanDoctorList(docData.doctors).slice(0, 3));
+          }
+        }
+
+        if (adherenceRes) {
+          const adherenceData = await adherenceRes.json().catch(() => null);
+          const s = adherenceData?.stats;
+          if (adherenceData?.success && s && Number(s.totalDoses || 0) > 0) {
+            setAdherencePercentage(Math.round(Number(s.overallPercentage ?? 0)));
+          } else if (adherenceData?.success && s) {
+            setAdherencePercentage(null);
           }
         }
       }
@@ -154,6 +173,7 @@ export default function Dashboard() {
       return;
     }
 
+    setIsLocationSearch(false);
     setIsSearching(true);
     setSearchError('');
 
@@ -191,19 +211,55 @@ export default function Dashboard() {
     }
   }, [token]);
 
-  const { isListening, interimTranscript, start, stop, cancel } = useVoiceSearch({
-    onFinalTranscript: (transcript) => {
-      clearTranscript();
-      setSearchQuery(transcript);
-      runSearch(transcript);
-    },
-  });
-
   const closeResults = useCallback(() => {
     setResultsVisible(false);
-    // A session may still be running if the sheet was dismissed mid-utterance.
-    cancel();
-  }, [cancel]);
+    setIsLocationSearch(false);
+  }, []);
+
+  const runLocationSearch = useCallback(async () => {
+    if (isLocating || isSearching) return;
+    setIsLocating(true);
+    setIsLocationSearch(true);
+    setSearchError('');
+    setResultsVisible(true);
+
+    try {
+      const loc = await getPatientLocation();
+      if (!loc.ok) {
+        setSearchError(loc.message);
+        return;
+      }
+
+      const endpoint = `/api/doctors/find-all?lat=${encodeURIComponent(loc.coords.latitude)}&lng=${encodeURIComponent(loc.coords.longitude)}`;
+      const response = await fetchWithAuth(endpoint, token);
+      const data = await response.json();
+      const list = normalizeDoctorList(data);
+
+      if (!list) {
+        setSearchError(data?.error || 'Could not load nearby doctors.');
+        return;
+      }
+
+      const sorted = sortDoctorsByLocation(cleanDoctorList(list), loc.coords);
+      if (sorted.length === 0) {
+        setSearchError('No verified doctors found nearby.');
+        return;
+      }
+
+      setSearchResults(sorted);
+    } catch {
+      setSearchError('Network error. Please try again later.');
+    } finally {
+      setIsLocating(false);
+    }
+  }, [isLocating, isSearching, token]);
+
+  useEffect(() => {
+    if (Platform.OS === 'android') {
+      StatusBar.setBackgroundColor('#048256', true);
+      StatusBar.setBarStyle('light-content', true);
+    }
+  }, []);
 
   if (isIdentityLoading && loading) {
     return (
@@ -213,10 +269,15 @@ export default function Dashboard() {
     );
   }
 
-
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar style="dark" />
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <ExpoStatusBar style="light" />
+      {Platform.OS === 'android' && (
+        <StatusBar barStyle="light-content" backgroundColor="#048256" translucent={false} />
+      )}
+      {insets.top > 0 && (
+        <View style={{ height: insets.top, backgroundColor: '#048256' }} />
+      )}
       <ScrollView 
         contentContainerStyle={styles.scrollContent} 
         showsVerticalScrollIndicator={false}
@@ -230,80 +291,84 @@ export default function Dashboard() {
         }
       >
         {/* Header Section */}
-        <View style={styles.header}>
-          <View style={styles.headerTextContainer}>
-            <View style={styles.greetingRow}>
-              <Text style={styles.emoji}>{"\uD83D\uDC4B"}</Text>
-              <Text style={styles.greeting}>Hello, <Text style={styles.name}>{(profileName || identity?.name || 'Guest').split(' ')[0]}</Text></Text>
+        <View style={styles.headerBar}>
+          <HealthHeaderPattern />
+          <View style={styles.headerTopRow}>
+            <View style={styles.headerTextContainer}>
+              <View style={styles.greetingRow}>
+                <Text style={styles.emoji}>{"\uD83D\uDC4B"}</Text>
+                <Text style={styles.greeting}>Hello, <Text style={styles.name}>{(profileName || identity?.name || 'Guest').split(' ')[0]}</Text></Text>
+              </View>
+              <Text style={styles.subtitle}>How are you feeling today?</Text>
             </View>
-            <Text style={styles.subtitle}>How are you feeling today?</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <TouchableOpacity 
+                style={[styles.iconButton, styles.bellIconButton]} 
+                onPress={() => router.push('/notifications')}
+                activeOpacity={0.7}
+                accessibilityLabel={`Notifications, ${unreadCount} unread`}
+              >
+                <Bell size={24} color="#ffffff" />
+                {unreadCount > 0 && (
+                  <View style={styles.notificationBadge}>
+                    <Text style={styles.notificationBadgeText}>
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.iconButton, { marginLeft: 8, padding: (profileImage || identity?.profileImageUrl) ? 4 : 10, backgroundColor: 'rgba(255,255,255,0.15)', borderColor: 'rgba(255,255,255,0.35)' }]} onPress={() => router.push('/profile')}>
+                {(profileImage || identity?.profileImageUrl) ? (
+                  <Image source={{ uri: (profileImage || identity?.profileImageUrl) }} style={{ width: 36, height: 36, borderRadius: 18 }} />
+                ) : (
+                  <User size={24} color="#ffffff" />
+                )}
+              </TouchableOpacity>
+            </View>
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <TouchableOpacity 
-              style={[styles.iconButton, styles.bellIconButton]} 
-              onPress={() => router.push('/notifications')}
-              activeOpacity={0.7}
-              accessibilityLabel={`Notifications, ${unreadCount} unread`}
+
+          {/* Search Bar */}
+          <View style={styles.searchContainer}>
+            <Search size={20} color={COLORS.gray} style={styles.searchIcon} />
+            <TextInput
+              ref={searchInputRef}
+              style={styles.searchInput}
+              placeholder="Search doctors, symptoms, ..."
+              placeholderTextColor={COLORS.gray}
+              value={currentSearchQuery}
+              onChangeText={(text) => {
+                setSearchQuery(text);
+                if (searchError) setSearchError('');
+              }}
+              onSubmitEditing={() => runSearch(currentSearchQuery)}
+              returnKeyType="search"
+              submitBehavior="submit"
+              editable={!isSearching}
+            />
+            <TouchableOpacity
+              onPress={runLocationSearch}
+              disabled={isSearching || isLocating}
+              style={[styles.locationButton, isLocationSearch && styles.locationButtonActive]}
+              accessibilityLabel="Find nearby doctors using my location"
             >
-              <Bell size={20} color={COLORS.text} />
-              {unreadCount > 0 && (
-                <View style={styles.notificationBadge}>
-                  <Text style={styles.notificationBadgeText}>
-                    {unreadCount > 99 ? '99+' : unreadCount}
-                  </Text>
-                </View>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.iconButton, { marginLeft: 8, padding: (profileImage || identity?.profileImageUrl) ? 4 : 10 }]} onPress={() => router.push('/profile')}>
-              {(profileImage || identity?.profileImageUrl) ? (
-                <Image source={{ uri: (profileImage || identity?.profileImageUrl) }} style={{ width: 36, height: 36, borderRadius: 18 }} />
+              {isLocating ? (
+                <ActivityIndicator size="small" color={COLORS.primary} />
               ) : (
-                <User size={24} color={COLORS.text} />
+                <MapPin size={19} color={isLocationSearch ? COLORS.primary : COLORS.text} />
               )}
+            </TouchableOpacity>
+            <View style={styles.searchIconSeparator} />
+            <TouchableOpacity
+              onPress={openVoiceSearch}
+              disabled={isSearching}
+              style={styles.micButton}
+              accessibilityLabel="Search by voice"
+            >
+              <Mic size={20} color={COLORS.text} />
             </TouchableOpacity>
           </View>
         </View>
 
-        {/* Search Bar */}
-        <View style={styles.searchContainer}>
-          <Search size={20} color={COLORS.gray} style={styles.searchIcon} />
-          <TextInput
-            ref={searchInputRef}
-            style={styles.searchInput}
-            placeholder="Search doctors, symptoms, ..."
-            placeholderTextColor={COLORS.gray}
-            value={currentSearchQuery}
-            onChangeText={(text) => {
-              clearTranscript();
-              setSearchQuery(text);
-              if (searchError) setSearchError('');
-            }}
-            onSubmitEditing={() => runSearch(currentSearchQuery)}
-            returnKeyType="search"
-            submitBehavior="submit"
-            editable={!isSearching}
-          />
-          <TouchableOpacity
-            onPress={requestVoiceModal}
-            disabled={isSearching}
-            style={styles.micButton}
-            accessibilityLabel="Search by voice"
-          >
-            <Mic size={20} color={COLORS.text} />
-          </TouchableOpacity>
-        </View>
-
-        {isListening ? (
-          <View style={styles.listeningRow}>
-            <ActivityIndicator size="small" color={COLORS.primary} />
-            <Text style={styles.listeningText} numberOfLines={1}>
-              {interimTranscript ? `Listening: ${interimTranscript}` : 'Listening... describe your symptoms'}
-            </Text>
-          </View>
-        ) : null}
-
-
-        
         {/* Banner */}
         <TouchableOpacity 
           style={styles.bannerCard} 
@@ -345,7 +410,7 @@ export default function Dashboard() {
               <Activity size={24} color={COLORS.text} style={styles.qlIcon} />
               <Text style={styles.qlTitle}>Medication{'\n'}Schedule</Text>
               <View style={styles.qlCountBadge}>
-                <Text style={styles.qlCount}>{stats?.todayScheduled != null ? `${stats.todayTaken ?? 0}/${stats.todayScheduled}` : 'View'}</Text>
+                <Text style={styles.qlCount}>{adherencePercentage !== null ? `${adherencePercentage}%` : 'View'}</Text>
               </View>
             </TouchableOpacity>
             
@@ -358,7 +423,7 @@ export default function Dashboard() {
             </TouchableOpacity>
             
             <TouchableOpacity style={[styles.quickLinkBox, { backgroundColor: '#FEF3C7' }]} onPress={() => router.push('/prescriptions')}>
-              <MedicineIcon3D size={26} style={styles.qlIcon} />
+              <Pill size={24} color={COLORS.text} style={styles.qlIcon} />
               <Text style={styles.qlTitle}>Active{'\n'}Prescriptions</Text>
               <View style={styles.qlCountBadge}>
                 <Text style={styles.qlCount}>{stats?.activePrescriptions || 0}</Text>
@@ -416,29 +481,47 @@ export default function Dashboard() {
         visible={resultsVisible}
         animationType="slide"
         transparent={false}
+        statusBarTranslucent={false}
         onRequestClose={closeResults}
       >
-        <SafeAreaView style={styles.resultsSheet} edges={['top', 'bottom']}>
+        <SafeAreaView style={styles.resultsSheet} edges={['bottom', 'left', 'right']}>
+          {Platform.OS === 'android' && (
+            <StatusBar barStyle="light-content" backgroundColor="#048256" translucent={false} />
+          )}
+          {insets.top > 0 && (
+            <View style={{ height: insets.top, backgroundColor: '#048256' }} />
+          )}
           <View style={styles.resultsHeader}>
             <View style={styles.resultsHeaderText}>
-              <Text style={styles.resultsTitle}>Suggested doctors</Text>
+              <Text style={styles.resultsTitle}>
+                {isLocationSearch ? 'Nearby doctors' : 'Suggested doctors'}
+              </Text>
               <Text style={styles.resultsSubtitle} numberOfLines={1}>
-                {isSearching ? 'Matching your symptoms...' : `For "${currentSearchQuery}"`}
+                {isLocating
+                  ? 'Detecting your location...'
+                  : isLocationSearch
+                  ? 'Sorted by nearest to you'
+                  : isSearching
+                  ? 'Matching your symptoms...'
+                  : `For "${currentSearchQuery}"`}
               </Text>
             </View>
             <TouchableOpacity onPress={closeResults} style={styles.resultsClose} accessibilityLabel="Close results">
-              <X size={22} color={COLORS.text} />
+              <X size={20} color="#ffffff" />
             </TouchableOpacity>
           </View>
 
-          {isSearching ? (
+          {isSearching || isLocating ? (
             <View style={styles.resultsCenter}>
               <ActivityIndicator size="large" color={COLORS.primary} />
             </View>
           ) : searchError ? (
             <View style={styles.resultsCenter}>
               <Text style={styles.resultsError}>{searchError}</Text>
-              <TouchableOpacity style={styles.resultsRetry} onPress={() => runSearch(currentSearchQuery)}>
+              <TouchableOpacity
+                style={styles.resultsRetry}
+                onPress={() => (isLocationSearch ? runLocationSearch() : runSearch(currentSearchQuery))}
+              >
                 <Text style={styles.resultsRetryText}>Try again</Text>
               </TouchableOpacity>
             </View>
@@ -448,6 +531,7 @@ export default function Dashboard() {
                 <DoctorResultCard
                   key={doctor?.did || doctor?.id || index}
                   doctor={doctor}
+                  showDistance={isLocationSearch}
                   onPress={(selected) => {
                     setSelectedDoctor(selected);
                     setModalVisible(true);
@@ -477,17 +561,42 @@ export default function Dashboard() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.white },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.white },
-  scrollContent: { paddingTop: 16, paddingBottom: 46 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24, paddingHorizontal: 16 },
+  scrollContent: { paddingBottom: 46 },
+  headerBar: {
+    backgroundColor: '#048256',
+    position: 'relative',
+    overflow: 'hidden',
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 20,
+    marginBottom: 20,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
+  },
+  headerTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
   headerTextContainer: { flex: 1 },
   greetingRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 0 },
   emoji: { fontSize: 20, marginRight: 8 },
-  greeting: { fontSize: 20, fontFamily: FONTS.semiBold, color: COLORS.text, lineHeight: 24 },
+  greeting: { fontSize: 20, fontFamily: FONTS.semiBold, color: '#ffffff', lineHeight: 24 },
   name: { fontFamily: FONTS.bold },
-  subtitle: { fontSize: 13, fontFamily: FONTS.regular, color: COLORS.gray, lineHeight: 18, marginTop: 2 },
-  iconButton: { backgroundColor: COLORS.white, position: 'relative', width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  bellIconButton: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: '#D1D5DB' },
-  notificationDot: { position: 'absolute', top: 10, right: 12, width: 8, height: 8, backgroundColor: COLORS.primary, borderRadius: 12, borderWidth: 1, borderColor: COLORS.white },
+  subtitle: { fontSize: 13, fontFamily: FONTS.regular, color: 'rgba(255,255,255,0.85)', lineHeight: 18, marginTop: 2 },
+  iconButton: {
+    backgroundColor: 'rgba(255,255,255,0.15)',
+    position: 'relative',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.35)',
+  },
+  bellIconButton: { width: 44, height: 44, borderRadius: 22 },
+  notificationDot: { position: 'absolute', top: 10, right: 12, width: 8, height: 8, backgroundColor: '#ffffff', borderRadius: 12, borderWidth: 1, borderColor: '#048256' },
   notificationBadge: { 
     position: 'absolute', 
     top: -4, 
@@ -515,27 +624,30 @@ const styles = StyleSheet.create({
     lineHeight: 12,
   },
   
-  searchContainer: { marginHorizontal: 16, flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.white, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12, height: 56, marginBottom: 24, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 10, elevation: 3, borderWidth: 1, borderColor: COLORS.lightGray },
+  searchContainer: { marginTop: 16, flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.white, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12, height: 52, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 10, elevation: 3 },
   searchIcon: { marginRight: 12 },
   searchInput: { flex: 1, fontFamily: FONTS.regular, fontSize: 14, color: COLORS.text, paddingVertical: 0, height: 48, textAlignVertical: 'center' },
   // The mic is a real toggle now, so it needs a hit area and a visible pressed/listening state
   // rather than sitting as a bare icon in the row.
-  micButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', marginLeft: 8, marginRight: -8 },
+  locationButton: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', marginLeft: 4 },
+  locationButtonActive: { backgroundColor: '#EDF7E3', borderWidth: 1, borderColor: COLORS.primary },
+  searchIconSeparator: { width: 1, height: 20, backgroundColor: '#9CA3AF', marginHorizontal: 4 },
+  micButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', marginLeft: 0, marginRight: -8 },
   micButtonActive: { backgroundColor: '#ef4444' , },
   listeningRow: { marginHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: -12, marginBottom: 20, paddingHorizontal: 8 },
   listeningText: { flex: 1, fontSize: 12, fontFamily: FONTS.regular, color: COLORS.gray },
 
   resultsSheet: { flex: 1, backgroundColor: COLORS.white },
-  resultsHeader: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: COLORS.lightGray },
+  resultsHeader: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#048256', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 16 },
   resultsHeaderText: { flex: 1 },
-  resultsTitle: { fontSize: 20, fontFamily: FONTS.bold, color: COLORS.text },
-  resultsSubtitle: { fontSize: 13, fontFamily: FONTS.regular, color: COLORS.gray, marginTop: 2 },
-  resultsClose: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  resultsTitle: { fontSize: 20, fontFamily: FONTS.bold, color: '#ffffff' },
+  resultsSubtitle: { fontSize: 13, fontFamily: FONTS.regular, color: 'rgba(255,255,255,0.85)', marginTop: 2 },
+  resultsClose: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.15)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.35)', alignItems: 'center', justifyContent: 'center' },
   resultsCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 16 },
   resultsError: { fontSize: 15, fontFamily: FONTS.regular, color: COLORS.gray, textAlign: 'center' },
   resultsRetry: { backgroundColor: COLORS.primary, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10, alignItems: 'center', justifyContent: 'center', minHeight: 48 },
   resultsRetryText: { color: '#FFFFFF', fontFamily: FONTS.bold, fontSize: 14 },
-  resultsList: { paddingHorizontal: 16, paddingBottom: 24 },
+  resultsList: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 24 },
 
 
   
@@ -644,8 +756,8 @@ const styles = StyleSheet.create({
   seeAll: { flexDirection: 'row', alignItems: 'center' },
   seeAllText: { fontSize: 13, fontFamily: FONTS.medium, color: COLORS.gray, marginRight: 2 },
   
-  quickLinksGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
-  quickLinkBox: { width: '48%', backgroundColor: COLORS.white, borderRadius: 12, padding: 16, marginBottom: 16, borderWidth: 1, borderColor: COLORS.lightGray, position: 'relative', minHeight: 115 },
+  quickLinksGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 12 },
+  quickLinkBox: { width: '48%', backgroundColor: COLORS.white, borderRadius: 12, padding: 16, borderWidth: 1, borderColor: COLORS.lightGray, position: 'relative', minHeight: 115 },
   qlIcon: { marginBottom: 12 },
   qlTitle: { fontSize: 15, fontFamily: FONTS.bold, color: COLORS.text, lineHeight: 20 },
   qlSubtitle: { fontSize: 12, fontFamily: FONTS.medium, color: COLORS.gray, marginTop: 4 },

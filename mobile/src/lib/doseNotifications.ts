@@ -21,8 +21,9 @@ try {
   console.warn('[doseNotifications] expo-notifications unavailable, reminders disabled. Rebuild the dev client.', err);
 }
 
-const CHANNEL_ID = 'medication-reminders-v3';
+const CHANNEL_ID = 'medication-reminders-v4';
 const ID_PREFIX = 'dose:';
+const SNOOZE_ID_PREFIX = 'dose:snooze:';
 const WINDOW_DAYS = 3;
 const MAX_SCHEDULED = 40;
 
@@ -37,6 +38,9 @@ export type DoseRecord = {
   status?: string;
   is_taken?: boolean | null;
   is_skipped?: boolean | null;
+  reminder_snoozed_until?: string | Date | null;
+  snooze_until?: string | Date | null;
+  snoozed_until?: string | Date | null;
 };
 
 export async function configureDoseNotifications() {
@@ -146,6 +150,36 @@ function doseStatus(record: DoseRecord): string {
   return 'pending';
 }
 
+async function scheduleWithFallback(
+  n: NotificationsModule,
+  identifier: string,
+  content: import('expo-notifications').NotificationContentInput,
+  targetDate: Date,
+): Promise<void> {
+  try {
+    await n.scheduleNotificationAsync({
+      identifier,
+      content,
+      trigger: {
+        type: n.SchedulableTriggerInputTypes.DATE,
+        date: targetDate,
+        channelId: CHANNEL_ID,
+      },
+    });
+  } catch {
+    const seconds = Math.max(1, Math.round((targetDate.getTime() - Date.now()) / 1000));
+    await n.scheduleNotificationAsync({
+      identifier,
+      content,
+      trigger: {
+        type: n.SchedulableTriggerInputTypes.TIME_INTERVAL,
+        seconds,
+        channelId: CHANNEL_ID,
+      },
+    });
+  }
+}
+
 // Drops scheduled reminders that are no longer wanted (taken, skipped, past,
 // outside the window) and schedules the ones that are missing. Ids are
 // derived from adherence_id so a re-sync is idempotent.
@@ -173,7 +207,11 @@ export async function syncDoseNotifications(records: DoseRecord[]): Promise<void
 
     const scheduled = await n.getAllScheduledNotificationsAsync();
     for (const request of scheduled) {
-      if (request.identifier.startsWith(ID_PREFIX) && !wantedIds.has(request.identifier)) {
+      if (
+        request.identifier.startsWith(ID_PREFIX) &&
+        !request.identifier.startsWith(SNOOZE_ID_PREFIX) &&
+        !wantedIds.has(request.identifier)
+      ) {
         await n.cancelScheduledNotificationAsync(request.identifier).catch(() => {});
       }
     }
@@ -185,25 +223,98 @@ export async function syncDoseNotifications(records: DoseRecord[]): Promise<void
       if (alreadyScheduled.has(identifier)) continue;
 
       const dosage = record.dosage ? ` (${record.dosage})` : '';
-      await n.scheduleNotificationAsync({
+      await scheduleWithFallback(
+        n,
         identifier,
-        content: {
+        {
           title: 'Medicine reminder',
           body: `Time for ${record.medicine_name}${dosage}`,
           sound: true,
-          priority: n.AndroidNotificationPriority.HIGH,
+          priority: n.AndroidNotificationPriority.MAX,
           color: '#048256',
           data: { url: DOSE_TAP_URL, adherenceId: record.adherence_id },
         },
-        trigger: {
-          type: n.SchedulableTriggerInputTypes.DATE,
-          date,
-          channelId: CHANNEL_ID,
+        date,
+      );
+    }
+
+    // Also ensure any active snoozed reminders in the future are scheduled.
+    for (const record of records) {
+      if (doseStatus(record) !== 'pending') continue;
+      const snoozeRaw = record.reminder_snoozed_until || record.snooze_until || record.snoozed_until;
+      if (!snoozeRaw) continue;
+      const snoozeDate = new Date(snoozeRaw);
+      if (Number.isNaN(snoozeDate.getTime()) || snoozeDate.getTime() <= now.getTime()) continue;
+      const snoozeId = `${SNOOZE_ID_PREFIX}${record.adherence_id}`;
+      if (alreadyScheduled.has(snoozeId)) continue;
+
+      const dosage = record.dosage ? ` (${record.dosage})` : '';
+      await scheduleWithFallback(
+        n,
+        snoozeId,
+        {
+          title: 'Snoozed Medicine Reminder',
+          body: `Reminder: Time for ${record.medicine_name}${dosage}`,
+          sound: true,
+          priority: n.AndroidNotificationPriority.MAX,
+          color: '#048256',
+          data: { url: DOSE_TAP_URL, adherenceId: record.adherence_id, snoozed: true },
         },
-      });
+        snoozeDate,
+      );
     }
   } catch (err) {
     console.warn('[doseNotifications] sync failed', err);
+  }
+}
+
+export async function scheduleSnoozeNotification(
+  record: Pick<DoseRecord, 'adherence_id' | 'medicine_name' | 'dosage'>,
+  snoozedUntil: Date,
+): Promise<void> {
+  const n = Notifications;
+  if (!n) return;
+
+  try {
+    if (!(await ensureNotificationPermission())) return;
+    if (snoozedUntil.getTime() <= Date.now()) return;
+
+    await cancelDoseNotification(record.adherence_id);
+
+    const dosage = record.dosage ? ` (${record.dosage})` : '';
+    const timeLabel = `${snoozedUntil.getHours().toString().padStart(2, '0')}:${snoozedUntil.getMinutes().toString().padStart(2, '0')}`;
+
+    // Show immediate confirmation notification so the user sees the snooze in their tray right away.
+    await n.scheduleNotificationAsync({
+      identifier: `${SNOOZE_ID_PREFIX}ack:${record.adherence_id}`,
+      content: {
+        title: 'Reminder Snoozed',
+        body: `We will remind you for ${record.medicine_name}${dosage} at ${timeLabel}`,
+        sound: true,
+        priority: n.AndroidNotificationPriority.MAX,
+        color: '#048256',
+        data: { url: DOSE_TAP_URL, adherenceId: record.adherence_id, snoozed: true },
+      },
+      trigger: {
+        channelId: CHANNEL_ID,
+      } as any,
+    }).catch(() => {});
+
+    await scheduleWithFallback(
+      n,
+      `${SNOOZE_ID_PREFIX}${record.adherence_id}`,
+      {
+        title: 'Snoozed Medicine Reminder',
+        body: `Reminder: Time for ${record.medicine_name}${dosage}`,
+        sound: true,
+        priority: n.AndroidNotificationPriority.MAX,
+        color: '#048256',
+        data: { url: DOSE_TAP_URL, adherenceId: record.adherence_id, snoozed: true },
+      },
+      snoozedUntil,
+    );
+  } catch (err) {
+    console.warn('[doseNotifications] schedule snooze failed', err);
   }
 }
 
@@ -214,7 +325,10 @@ export async function cancelDoseNotification(adherenceId: string): Promise<void>
   if (!n) return;
 
   try {
-    await n.cancelScheduledNotificationAsync(`${ID_PREFIX}${adherenceId}`).catch(() => {});
+    await Promise.all([
+      n.cancelScheduledNotificationAsync(`${ID_PREFIX}${adherenceId}`).catch(() => {}),
+      n.cancelScheduledNotificationAsync(`${SNOOZE_ID_PREFIX}${adherenceId}`).catch(() => {}),
+    ]);
   } catch (err) {
     console.warn('[doseNotifications] cancel failed', err);
   }

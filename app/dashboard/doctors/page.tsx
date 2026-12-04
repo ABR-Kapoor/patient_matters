@@ -7,6 +7,7 @@ import { Users, Search, MapPin, Award, ShieldCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuthToken } from '@/lib/auth-token-context';
 import { fetchWithAuth } from '@/lib/fetchWithAuth';
+import { filterVisibleDoctors } from '@/lib/doctorVisibility';
 import Loading from '@/app/components/Loading';
 import { TranslatedText } from '@/app/components/TranslatedText';
 import { useLanguage } from '@/app/contexts/LanguageContext';
@@ -62,7 +63,7 @@ export default function DoctorsPage() {
       const response = await fetchWithAuth('/api/doctors', token);
       if (!response.ok) throw new Error('Failed to fetch');
       const data = await response.json();
-      const doctorsData = data || [];
+      const doctorsData = filterVisibleDoctors<Doctor>(data || []);
       setDoctors(doctorsData);
       
       const namesMap: Record<string, string> = {};

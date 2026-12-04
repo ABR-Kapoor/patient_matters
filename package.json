@@ -11,7 +11,9 @@
     "clean": "node -e \"const fs=require('fs'); if (fs.existsSync('.next')) fs.rmSync('.next', {recursive:true, force:true});\"",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "mobile": "npm --workspace mobile run start",
+    "mobile:clear": "npm --workspace mobile run start -- --clear"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",
