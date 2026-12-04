@@ -5,12 +5,15 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
     try {
-        // Hide only doctors an admin explicitly rejected; pending ones stay listed.
+        // Only doctors approved by an admin are visible to patients.
         const doctors = await sql`
-                        SELECT d.*, u.name as "user_name", u.email as "user_email", u.profile_image_url as "user_profile_image_url"
+            SELECT d.*, u.name as "user_name", u.email as "user_email", u.profile_image_url as "user_profile_image_url"
             FROM doctors d
             JOIN users u ON d.uid = u.uid
-            WHERE COALESCE(d.verification_rejected, false) = false
+            WHERE COALESCE(d.is_verified, false) = true
+                AND COALESCE(d.verification_rejected, false) = false
+                AND COALESCE(u.is_active, false) = true
+                AND u.role = 'doctor'
                 AND u.name IS NOT NULL AND TRIM(u.name) <> ''
             ORDER BY d.years_of_experience DESC
         `;

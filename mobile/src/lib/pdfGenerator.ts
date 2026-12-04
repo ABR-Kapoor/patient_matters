@@ -102,15 +102,56 @@ async function savePdfToDevice(sourceUri: string, suggestedFilename: string): Pr
   }
 }
 
+async function resolveImageDataUri(url?: string | null): Promise<string | null> {
+  if (!url || typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('data:')) return trimmed;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    const res = await fetch(trimmed, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) return trimmed;
+    const blob = await res.blob();
+    const dataUri = await new Promise<string | null>((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+    return dataUri || trimmed;
+  } catch {
+    return trimmed;
+  }
+}
+
 export async function downloadPrescriptionPdf(prescription: any) {
   try {
-    const doctorObj = prescription.doctors || {};
-    const doctorUser = doctorObj.users || {};
-    const doctorName = doctorUser.name || 'Healthcare Practitioner';
-    const doctorSpecialization = doctorObj.specialization || 'Medical Specialist';
+    const doctorObj = prescription.doctor || prescription.doctors || {};
+    const doctorUser = doctorObj.user || doctorObj.users || {};
+    const rawDoctorName = String(doctorUser.name || doctorObj.name || 'Healthcare Practitioner');
+    const doctorName = /^dr\.?\s+/i.test(rawDoctorName) ? rawDoctorName : `Dr. ${rawDoctorName}`;
+    const doctorSpecialization = Array.isArray(doctorObj.specialization)
+      ? doctorObj.specialization.join(', ')
+      : doctorObj.specialization || 'Medical Specialist';
     const doctorQualification = doctorObj.qualification ? ` • ${doctorObj.qualification}` : '';
     const doctorExperience = doctorObj.yearsOfExperience ? ` • ${doctorObj.yearsOfExperience} yrs experience` : '';
     const doctorAbout = doctorObj.about || doctorObj.bio || 'Dedicated medical professional delivering high quality, patient-centered care and treatment.';
+    const rawDoctorPic =
+      doctorUser.profile_image_url ||
+      doctorUser.profileImageUrl ||
+      doctorObj.profile_image_url ||
+      doctorObj.profileImageUrl ||
+      null;
+    const doctorImageSrc = await resolveImageDataUri(rawDoctorPic);
+    const doctorInitials = rawDoctorName
+      .replace(/^dr\.?\s+/i, '')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() || '')
+      .join('') || 'DR';
 
     const dateStr = new Date(prescription.created_at || Date.now()).toLocaleDateString('en-US', {
       year: 'numeric',
@@ -198,12 +239,42 @@ export async function downloadPrescriptionPdf(prescription: any) {
           
           /* Doctor Header Banner */
           .doctor-banner {
+            display: flex;
+            align-items: center;
+            gap: 16px;
             background: #f8fafc;
             border: 1px solid #e2e8f0;
             border-left: 5px solid #059669;
             padding: 16px 20px;
             border-radius: 8px;
             margin-bottom: 24px;
+          }
+          .doctor-avatar {
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            object-fit: cover;
+            border: 2px solid #059669;
+            flex-shrink: 0;
+            background: #ecfdf5;
+          }
+          .doctor-avatar-fallback {
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            border: 2px solid #059669;
+            background: #ecfdf5;
+            color: #047857;
+            font-size: 20px;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+          }
+          .doctor-banner-info {
+            flex: 1;
+            min-width: 0;
           }
           .doctor-name-title {
             font-size: 18px;
@@ -298,9 +369,15 @@ export async function downloadPrescriptionPdf(prescription: any) {
 
         <!-- Doctor Information & About in Header -->
         <div class="doctor-banner">
-          <div class="doctor-name-title">Dr. ${doctorName}</div>
-          <div class="doctor-specs">${doctorSpecialization}${doctorQualification}${doctorExperience}</div>
-          <div class="doctor-about"><strong>About:</strong> ${doctorAbout}</div>
+          ${doctorImageSrc
+            ? `<img class="doctor-avatar" src="${doctorImageSrc}" alt="${doctorName}" />`
+            : `<div class="doctor-avatar-fallback">${doctorInitials}</div>`
+          }
+          <div class="doctor-banner-info">
+            <div class="doctor-name-title">${doctorName}</div>
+            <div class="doctor-specs">${doctorSpecialization}${doctorQualification}${doctorExperience}</div>
+            <div class="doctor-about"><strong>About:</strong> ${doctorAbout}</div>
+          </div>
         </div>
 
         <!-- Clinical Diagnosis -->
@@ -395,10 +472,18 @@ export async function downloadMedicationSchedulePdf(adherence: any, stats: any) 
       </tr>
     `;
 
-    const adherenceRate = stats?.adherence_rate ?? stats?.dailyPercentage ?? stats?.adherenceRate ?? 100;
-    const totalDoses = stats?.total_doses ?? stats?.todayScheduled ?? all.length;
-    const takenDoses = stats?.taken_doses ?? stats?.todayTaken ?? taken.length;
-    const skippedDoses = stats?.todaySkipped ?? skipped.length;
+    const computedTotal = all.length;
+    const computedTaken = all.filter((item: any) => item.is_taken || item.status === 'taken').length;
+    const computedSkipped = all.filter((item: any) => item.is_skipped || item.status === 'skipped').length;
+    const computedPending = Math.max(0, computedTotal - computedTaken - computedSkipped);
+
+    const totalDoses = computedTotal > 0 ? computedTotal : (stats?.totalDoses ?? stats?.total_doses ?? 0);
+    const takenDoses = computedTotal > 0 ? computedTaken : (stats?.totalTaken ?? stats?.taken_doses ?? 0);
+    const skippedDoses = computedTotal > 0 ? computedSkipped : (stats?.totalSkipped ?? 0);
+    const pendingDoses = computedTotal > 0 ? computedPending : Math.max(0, totalDoses - takenDoses - skippedDoses);
+    const adherenceRate = totalDoses > 0
+      ? Math.round((takenDoses / totalDoses) * 100)
+      : Math.round(Number(stats?.overallPercentage ?? stats?.adherence_rate ?? 0));
 
     const htmlContent = `
       <!DOCTYPE html>
@@ -512,7 +597,7 @@ export async function downloadMedicationSchedulePdf(adherence: any, stats: any) 
             <div class="stat-label">Skipped Doses</div>
           </div>
           <div class="stat-card">
-            <div class="stat-val">${pending.length}</div>
+            <div class="stat-val">${pendingDoses}</div>
             <div class="stat-label">Pending Doses</div>
           </div>
         </div>

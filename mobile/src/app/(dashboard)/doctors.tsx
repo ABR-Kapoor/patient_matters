@@ -1,22 +1,22 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator, ImageBackground, Image , RefreshControl } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { StatusBar } from 'expo-status-bar';
-import { Search, Mic, MicOff, Sparkles, ArrowRight, Plus } from 'lucide-react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Search, Mic, Sparkles, ArrowRight, Plus, MapPin } from 'lucide-react-native';
 import { fetchWithAuth } from '../../lib/fetchWithAuth';
 import { normalizeDoctorList, cleanDoctorList, MIN_SYMPTOM_LENGTH } from '../../lib/doctorList';
-import { useVoiceSearch } from '../../hooks/useVoiceSearch';
+import { getPatientLocation, sortDoctorsByLocation, type PatientCoords } from '../../lib/locationSearch';
 import { useAuthToken } from '../../hooks/stubs';
 import { useRouter } from 'expo-router';
 import { FONTS } from '../../constants/theme';
 import { DoctorProfileModal } from '../../components/DoctorProfileModal';
 import { DoctorResultCard } from '../../components/DoctorResultCard';
-import { useVoiceSearchContext } from '../../lib/VoiceSearchContext';
+import { useVoiceSearchStore } from '../../store/voiceSearchStore';
 
 export default function DoctorsPage() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const token = useAuthToken();
-  const { requestVoiceModal } = useVoiceSearchContext();
+  const openVoiceSearch = useVoiceSearchStore((state) => state.open);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -34,18 +34,25 @@ export default function DoctorsPage() {
   // `error` replaces the whole list and is reserved for a failed directory load. Search problems
   // are recoverable and belong inline, or the user loses the list they were already reading.
   const [searchError, setSearchError] = useState('');
+  const [locationCoords, setLocationCoords] = useState<PatientCoords | null>(null);
+  const [isLocating, setIsLocating] = useState(false);
+  const isLocationActive = locationCoords !== null;
 
   // `loading` is only cleared once the request settles, so the spinner cannot flicker off early.
   // The effect body stays free of setState; the flag flips inside the async work.
-  const fetchDoctors = useCallback(async () => {
+  const fetchDoctors = useCallback(async (coords?: PatientCoords | null) => {
     try {
-      const response = await fetchWithAuth('/api/doctors/find-all', token);
+      const endpoint = coords
+        ? `/api/doctors/find-all?lat=${encodeURIComponent(coords.latitude)}&lng=${encodeURIComponent(coords.longitude)}`
+        : '/api/doctors/find-all';
+      const response = await fetchWithAuth(endpoint, token);
       const data = await response.json();
       
       const list = normalizeDoctorList(data);
 
       if (list) {
-        setDoctors(cleanDoctorList(list));
+        const cleaned = cleanDoctorList(list);
+        setDoctors(coords ? sortDoctorsByLocation(cleaned, coords) : cleaned);
         setListSource('all');
       } else if (data?.error) {
         setError(data.error);
@@ -71,8 +78,33 @@ export default function DoctorsPage() {
   const retryFetch = useCallback(() => {
     setLoading(true);
     setError('');
-    fetchDoctors();
-  }, [fetchDoctors]);
+    fetchDoctors(locationCoords);
+  }, [fetchDoctors, locationCoords]);
+
+  const toggleLocationSearch = useCallback(async () => {
+    if (isLocating) return;
+    if (locationCoords) {
+      setLocationCoords(null);
+      setSearchError('');
+      await fetchDoctors(null);
+      return;
+    }
+
+    setIsLocating(true);
+    setSearchError('');
+    try {
+      const result = await getPatientLocation();
+      if (!result.ok) {
+        setSearchError(result.message);
+        return;
+      }
+      setLocationCoords(result.coords);
+      setListSource('all');
+      await fetchDoctors(result.coords);
+    } finally {
+      setIsLocating(false);
+    }
+  }, [isLocating, locationCoords, fetchDoctors]);
 
   /**
    * A dictated phrase is a description of symptoms ("my back is stiff in the mornings"), which the
@@ -125,13 +157,6 @@ export default function DoctorsPage() {
     }
   }, [token]);
 
-  const { isListening, interimTranscript, start, stop } = useVoiceSearch({
-    onFinalTranscript: (transcript) => {
-      setSearchQuery(transcript);
-      runAiSearch(transcript);
-    },
-  });
-
   // Only filters the directory listing. When AI results are on screen the list is already the
   // result set, so filtering it again by a symptom phrase would empty it.
   const filteredDoctors = listSource === 'ai' ? doctors : doctors.filter(doctor => {
@@ -155,17 +180,16 @@ export default function DoctorsPage() {
   }, []);
 
   return (
-    <SafeAreaView style={styles.container} edges={['bottom']}>
-      <StatusBar style="dark" />
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       <ScrollView 
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(120, 96 + insets.bottom) }]}
         refreshControl={
           <RefreshControl 
             refreshing={refreshing} 
             onRefresh={async () => {
               setRefreshing(true);
               try {
-                await fetchDoctors();
+                await fetchDoctors(locationCoords);
               } finally {
                 setRefreshing(false);
               }
@@ -210,8 +234,10 @@ export default function DoctorsPage() {
             <Search size={20} color="#6b7280" style={styles.searchInputIcon} />
             <TextInput
               style={styles.searchTextInput}
-              placeholder="Search by name or describe symptoms..."
+              placeholder="Search doctor or symptoms..."
               placeholderTextColor="#9ca3af"
+              numberOfLines={1}
+              multiline={false}
               value={searchQuery}
               onChangeText={(text) => {
                 setSearchQuery(text);
@@ -230,7 +256,20 @@ export default function DoctorsPage() {
               editable={!isAiSearching}
             />
             <TouchableOpacity
-              onPress={requestVoiceModal}
+              onPress={toggleLocationSearch}
+              disabled={isAiSearching || isLocating}
+              style={[styles.locationButton, isLocationActive && styles.locationButtonActive]}
+              accessibilityLabel={isLocationActive ? 'Clear nearby location sort' : 'Sort doctors by nearest location'}
+            >
+              {isLocating ? (
+                <ActivityIndicator size="small" color="#048256" />
+              ) : (
+                <MapPin size={19} color={isLocationActive ? '#048256' : '#030315'} />
+              )}
+            </TouchableOpacity>
+            <View style={styles.searchIconSeparator} />
+            <TouchableOpacity
+              onPress={openVoiceSearch}
               disabled={isAiSearching}
               style={styles.micButton}
               accessibilityLabel="Search by voice"
@@ -238,15 +277,6 @@ export default function DoctorsPage() {
               <Mic size={20} color="#030315" />
             </TouchableOpacity>
           </View>
-
-          {isListening ? (
-            <View style={styles.listeningRow}>
-              <ActivityIndicator size="small" color="#2da866" />
-              <Text style={styles.listeningText} numberOfLines={1}>
-                {interimTranscript ? `Listening: ${interimTranscript}` : 'Listening... describe your symptoms'}
-              </Text>
-            </View>
-          ) : null}
 
           {searchError ? <Text style={styles.inlineError}>{searchError}</Text> : null}
         </View>
@@ -293,6 +323,7 @@ export default function DoctorsPage() {
                 <DoctorResultCard
                   key={doctor?.did || doctor?.id || index}
                   doctor={doctor}
+                  showDistance={isLocationActive}
                   onPress={(selected) => {
                     setSelectedDoctor(selected);
                     setModalVisible(true);
@@ -319,7 +350,7 @@ export default function DoctorsPage() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff' },
-  scrollContent: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 24 },
+  scrollContent: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 120 },
   loadingContainer: { flex: 1, minHeight: 400, justifyContent: 'center', alignItems: 'center' },
   loadingText: { marginTop: 12, color: '#6b7280', textAlign: 'center' },
   errorContainer: { padding: 20, alignItems: 'center', backgroundColor: '#fef2f2', borderRadius: 12 },
@@ -331,8 +362,11 @@ const styles = StyleSheet.create({
   searchBar: { marginBottom: 20 },
   searchInputRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f3f4f6', borderRadius: 12, paddingHorizontal: 16, height: 52 },
   searchInputIcon: { marginRight: 10 },
-  searchTextInput: { flex: 1, fontSize: 15, color: '#030315', paddingVertical: 12 },
-  micButton: { width: 36,   alignItems: 'center', justifyContent: 'center', marginLeft: 6 , },
+  searchTextInput: { flex: 1, fontSize: 14, color: '#030315', paddingVertical: 0, textAlignVertical: 'center' },
+  locationButton: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', marginLeft: 4 },
+  locationButtonActive: { backgroundColor: '#EDF7E3', borderWidth: 1, borderColor: '#048256' },
+  searchIconSeparator: { width: 1, height: 20, backgroundColor: '#9CA3AF', marginHorizontal: 4 },
+  micButton: { width: 36,   alignItems: 'center', justifyContent: 'center', marginLeft: 0 , },
   micButtonActive: { backgroundColor: '#ef4444' , },
   listeningRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, paddingHorizontal: 8 },
   listeningText: { flex: 1, fontSize: 12, color: '#6b7280' },

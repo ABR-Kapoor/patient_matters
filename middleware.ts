@@ -1,24 +1,22 @@
 import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';
 import { NextResponse } from 'next/server';
 
-const isPublicRoute = createRouteMatcher([
-  '/',
-  '/about(.*)',
-  '/contact(.*)',
-  '/vision(.*)',
-  '/disclaimer(.*)',
-  '/privacy-policy(.*)',
-  '/terms-and-conditions(.*)',
-  '/refund-policy(.*)',
-  '/unauthorized(.*)',
-  '/api(.*)',
-]);
+const isAdminRoute = createRouteMatcher(['/admin(.*)', '/api/admin(.*)']);
 
 export default clerkMiddleware(async (auth, req) => {
   try {
-    if (!isPublicRoute(req)) {
-      await auth();
+    const session = await auth();
+
+    if (isAdminRoute(req) && !session.userId) {
+      if (req.nextUrl.pathname.startsWith('/api/')) {
+        return NextResponse.json(
+          { success: false, error: 'UNAUTHENTICATED', message: 'Sign in with an admin account to continue.' },
+          { status: 401 },
+        );
+      }
+      return NextResponse.redirect(new URL('/unauthorized', req.url));
     }
+
   } catch (error) {
     console.error('Clerk middleware error:', error);
     return NextResponse.next();
