@@ -3,14 +3,13 @@ import { View, StyleSheet, Animated, Easing, ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 
-const VOICE_AVATAR = require('../../assets/images/creative-5.webp');
+const CREATIVE_ICON = require('../../assets/images/creative-5.webp');
 const NOISE_TEXTURE = require('../../assets/images/noise.png');
 
 interface ElevenLabsVoiceOrbProps {
   size?: number;
   isListening?: boolean;
   showModalCircleRings?: boolean;
-  imageSource?: any;
   style?: ViewStyle;
 }
 
@@ -18,14 +17,10 @@ export const ElevenLabsVoiceOrb: React.FC<ElevenLabsVoiceOrbProps> = ({
   size = 56,
   isListening = true,
   showModalCircleRings = false,
-  imageSource = VOICE_AVATAR,
   style,
 }) => {
   // Horizontal wave fluid motion animation (left to right, right to left)
   const waveAnim = useRef(new Animated.Value(0)).current;
-
-  // Continuous orb rotation for the living aura around the voice avatar.
-  const spinAnim = useRef(new Animated.Value(0)).current;
 
   // Concentric circle animations for modal mode (like 11labs voice agent soundwave aura rings)
   const ringAnim1 = useRef(new Animated.Value(0)).current;
@@ -62,17 +57,6 @@ export const ElevenLabsVoiceOrb: React.FC<ElevenLabsVoiceOrbProps> = ({
     };
 
     runWave();
-
-    spinAnim.setValue(0);
-    const spinLoop = Animated.loop(
-      Animated.timing(spinAnim, {
-        toValue: 1,
-        duration: isListening ? 9000 : 15000,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      })
-    );
-    spinLoop.start();
 
     // Modal concentric circular waves
     let ringLoop1: Animated.CompositeAnimation | null = null;
@@ -128,7 +112,6 @@ export const ElevenLabsVoiceOrb: React.FC<ElevenLabsVoiceOrbProps> = ({
     return () => {
       isCancelled = true;
       waveAnim.stopAnimation();
-      spinLoop.stop();
       if (ringLoop1) ringLoop1.stop();
       if (ringLoop2) ringLoop2.stop();
       if (ringLoop3) ringLoop3.stop();
@@ -161,16 +144,6 @@ export const ElevenLabsVoiceOrb: React.FC<ElevenLabsVoiceOrbProps> = ({
     outputRange: ['6deg', '-6deg'],
   });
 
-  const spin = spinAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '360deg'],
-  });
-
-  const counterSpin = spinAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['360deg', '0deg'],
-  });
-
   // Modal animated rings interpolations
   const ring1Scale = ringAnim1.interpolate({
     inputRange: [0, 1],
@@ -199,8 +172,8 @@ export const ElevenLabsVoiceOrb: React.FC<ElevenLabsVoiceOrbProps> = ({
     outputRange: [0.65, 0.4, 0],
   });
 
-  // Keep the voice orb texture filling the full circular container seamlessly.
-  const imageCoverSize = size;
+  // Calculate inner image dimensions scaled to cover the entire circle area completely without gaps
+  const imageCoverSize = Math.round(size * 1.42);
 
   return (
     <View style={[{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }, style]}>
@@ -263,40 +236,75 @@ export const ElevenLabsVoiceOrb: React.FC<ElevenLabsVoiceOrbProps> = ({
           },
         ]}
       >
-        {/* Layer 1: Soft emerald base gradient behind orb */}
-        <LinearGradient
-          colors={['#048256', '#34D399', '#A7F3D0']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={StyleSheet.absoluteFill}
-        />
+        {/* Layer 1: Clockwise dynamic gradient fluid mesh */}
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.gradientMeshLayer,
+            {
+              width: size * 1.6,
+              height: size * 1.6,
+              transform: [{ translateX: flowX }, { rotate: tilt }],
+            },
+          ]}
+        >
+          <LinearGradient
+            colors={['#C084FC', '#F472B6', '#38BDF8', '#818CF8', '#E879F9', '#A7F3D0']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </Animated.View>
 
-        {/* Layer 2: the app voice orb texture filling the circle cleanly */}
+        {/* Layer 2: Counter-drifting secondary gradient */}
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.gradientMeshLayer,
+            {
+              width: size * 1.6,
+              height: size * 1.6,
+              opacity: 0.65,
+              transform: [{ translateX: counterFlowX }, { rotate: counterTilt }],
+            },
+          ]}
+        >
+          <LinearGradient
+            colors={['#A855F7', '#EC4899', '#60A5FA', '#34D399', '#C084FC']}
+            start={{ x: 1, y: 0 }}
+            end={{ x: 0, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </Animated.View>
+
+        {/* Layer 3: creative-5.webp with slow fluid sway left to right and right to left */}
         <Animated.View
           pointerEvents="none"
           style={{
+            position: 'absolute',
             width: imageCoverSize,
             height: imageCoverSize,
-            borderRadius: imageCoverSize / 2,
-            overflow: 'hidden',
-            transform: [{ rotate: tilt }],
+            transform: [
+              { translateX: flowX },
+              { translateY: flowY },
+              { rotate: tilt },
+            ],
             alignItems: 'center',
             justifyContent: 'center',
           }}
         >
           <Image
-            source={imageSource}
+            source={CREATIVE_ICON}
             style={{
               width: imageCoverSize,
               height: imageCoverSize,
-              borderRadius: imageCoverSize / 2,
             }}
             contentFit="cover"
             priority="high"
           />
         </Animated.View>
 
-        {/* Layer 3: Subtle translucent liquid sheen overlay */}
+        {/* Layer 4: Subtle translucent liquid sheen overlay */}
         <Animated.View
           pointerEvents="none"
           style={[
@@ -304,13 +312,13 @@ export const ElevenLabsVoiceOrb: React.FC<ElevenLabsVoiceOrbProps> = ({
             {
               width: size * 1.5,
               height: size * 1.5,
-              opacity: 0.14,
+              opacity: 0.2,
               transform: [{ translateX: counterFlowX }, { rotate: counterTilt }],
             },
           ]}
         >
           <LinearGradient
-            colors={['rgba(255,255,255,0.35)', 'transparent', 'rgba(4, 130, 86, 0.15)', 'transparent']}
+            colors={['rgba(255,255,255,0.3)', 'transparent', 'rgba(192, 132, 252, 0.2)', 'transparent']}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={StyleSheet.absoluteFill}
@@ -332,7 +340,7 @@ export const ElevenLabsVoiceOrb: React.FC<ElevenLabsVoiceOrbProps> = ({
         >
           <Image
             source={NOISE_TEXTURE}
-            style={StyleSheet.absoluteFill}
+            style={StyleSheet.absoluteFillObject}
             contentFit="cover"
           />
         </Animated.View>
