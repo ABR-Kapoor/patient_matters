@@ -42,9 +42,9 @@ export default function RootLayout({
             colorPrimary: '#22854a',
             colorBackground: '#ffffff',
             colorForeground: '#0a2e1a',
-            colorInputBackground: '#ffffff',
-            colorInputText: '#0a2e1a',
-            colorTextOnPrimaryBackground: '#ffffff',
+            colorInput: '#ffffff',
+            colorInputForeground: '#0a2e1a',
+            colorPrimaryForeground: '#ffffff',
             borderRadius: '1rem',
             fontFamily: "'DM Sans', sans-serif"
           },
