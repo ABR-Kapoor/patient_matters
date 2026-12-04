@@ -33,6 +33,7 @@ config.watchFolders = [projectRoot];
 
 config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, 'node_modules'),
+  path.resolve(projectRoot, '..', 'node_modules'),
 ];
 
 // Metro matches these against the project-root-relative path, so a pattern that

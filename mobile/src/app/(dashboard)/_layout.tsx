@@ -7,10 +7,10 @@ import BottomNav from '@/components/BottomNav';
 import { useAuthToken } from '@/hooks/stubs';
 import { syncDoseNotifications, type DoseRecord } from '@/lib/doseNotifications';
 import { fetchWithAuth } from '@/lib/fetchWithAuth';
-import { VoiceSearchProvider } from '@/lib/VoiceSearchContext';
 import { NotificationFeedProvider } from '@/components/NotificationFeedProvider';
 
-import { StatusBar } from 'expo-status-bar';
+import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
+import { StatusBar, Platform } from 'react-native';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 
 export { ErrorBoundary };
@@ -36,7 +36,7 @@ export default function DashboardLayout() {
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
-        const response = await fetchWithAuth('/api/patient/adherence', token, { timeoutMs: 25000 });
+        const response = await fetchWithAuth('/api/patient/adherence', token);
         const data = await response.json();
         if (cancelled || !data?.success) return;
         const records: DoseRecord[] = Array.isArray(data.adherence?.all) ? data.adherence.all : [];
@@ -53,22 +53,28 @@ export default function DashboardLayout() {
 
   return (
     <NotificationFeedProvider>
-    <VoiceSearchProvider>
       <>
-      <StatusBar style="dark" />
+      <ExpoStatusBar style="light" />
+      {Platform.OS === 'android' && (
+        <StatusBar barStyle="light-content" backgroundColor="#048256" translucent={false} />
+      )}
       <Stack
         initialRouteName="index"
         screenOptions={{
+        statusBarStyle: 'light',
+        statusBarBackgroundColor: '#048256',
+        statusBarTranslucent: false,
         headerShadowVisible: false,
         headerTitleAlign: 'center',
         headerTitleStyle: {
           fontSize: 20,
           fontFamily: 'DMSans_700Bold',
-          color: '#111827',
+          color: '#ffffff',
         },
         headerStyle: {
-          backgroundColor: '#fff',
+          backgroundColor: '#048256',
         },
+        headerTintColor: '#ffffff',
         headerLeft: (props) => (
           props.canGoBack ? (
             <TouchableOpacity
@@ -78,57 +84,69 @@ export default function DashboardLayout() {
                 height: 36,
                 borderRadius: 18,
                 borderWidth: 1,
-                borderColor: '#e5e7eb',
+                borderColor: 'rgba(255,255,255,0.35)',
                 alignItems: 'center',
                 justifyContent: 'center',
                 marginLeft: 4,
+                backgroundColor: 'rgba(255,255,255,0.15)',
               }}
             >
-              <ChevronLeft size={20} color="#374151" />
+              <ChevronLeft size={20} color="#ffffff" />
             </TouchableOpacity>
           ) : null
         ),
       }}
       >
-        <Stack.Screen name="index" options={{ title: 'Dashboard', headerShown: false }} />
+        <Stack.Screen
+          name="index"
+          options={{
+            title: 'Dashboard',
+            headerShown: false,
+          }}
+        />
       <Stack.Screen name="appointments" options={{ title: 'Appointments', headerShown: true }} />
       {/* AURASUTRA-REVIEWS:rate_doctor_route */}
       <Stack.Screen name="rate-doctor" options={{ title: 'Rate Doctor', headerShown: true }} />
       <Stack.Screen name="book-appointment" options={{ title: 'Book Appointment', headerShown: true }} />
-      <Stack.Screen name="doctors" options={{ 
-        title: 'Find Your Doctor', 
-        headerShown: true,
-        headerRight: () => (
-          <View style={{ flexDirection: 'row', gap: 8, marginRight: 4 }}>
-            <TouchableOpacity
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: 18,
-                borderWidth: 1,
-                borderColor: '#e5e7eb',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Search size={18} color="#374151" />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: 18,
-                borderWidth: 1,
-                borderColor: '#e5e7eb',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Filter size={18} color="#374151" />
-            </TouchableOpacity>
-          </View>
-        )
-      }} />
+      <Stack.Screen
+        name="doctors"
+        options={{
+          title: 'Find Your Doctor',
+          headerShown: true,
+          headerRight: () => (
+            <View style={{ flexDirection: 'row', gap: 8, marginRight: 4 }}>
+              <TouchableOpacity
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 18,
+                  borderWidth: 1,
+                  borderColor: 'rgba(255,255,255,0.35)',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: 'rgba(255,255,255,0.15)',
+                }}
+              >
+                <Search size={18} color="#ffffff" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 18,
+                  borderWidth: 1,
+                  borderColor: 'rgba(255,255,255,0.35)',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: 'rgba(255,255,255,0.15)',
+                }}
+              >
+                <Filter size={18} color="#ffffff" />
+              </TouchableOpacity>
+            </View>
+          ),
+        }}
+      />
       <Stack.Screen name="find-doctors" options={{ title: 'Find Doctors', headerShown: true }} />
       <Stack.Screen name="medications" options={{ title: 'Medications', headerShown: true }} />
       <Stack.Screen name="prescriptions" options={{ title: 'Prescriptions', headerShown: true }} />
@@ -140,7 +158,6 @@ export default function DashboardLayout() {
       </Stack>
       <BottomNav />
       </>
-    </VoiceSearchProvider>
     </NotificationFeedProvider>
   );
 }

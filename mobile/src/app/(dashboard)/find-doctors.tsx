@@ -6,19 +6,19 @@
 // here are real aggregates only (`avg_rating`/`total_reviews` via
 // DoctorResultCard); unrated doctors render a "NEW" pill, never a
 // synthesised score.
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator , RefreshControl } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Search, Mic, MicOff, Sparkles, SlidersHorizontal, Filter } from 'lucide-react-native';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
+import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator, RefreshControl, LayoutAnimation, Platform, UIManager } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Search, Mic, Sparkles, SlidersHorizontal, Filter, MapPin } from 'lucide-react-native';
 import { fetchWithAuth } from '../../lib/fetchWithAuth';
 import { normalizeDoctorList, cleanDoctorList, MIN_SYMPTOM_LENGTH } from '../../lib/doctorList';
-import { useVoiceSearch } from '../../hooks/useVoiceSearch';
+import { getPatientLocation, sortDoctorsByLocation, type PatientCoords } from '../../lib/locationSearch';
 import { useAuthToken } from '../../hooks/stubs';
-import { useRouter, Stack } from 'expo-router';
+import { useRouter, useNavigation, Stack } from 'expo-router';
 import { FONTS } from '../../constants/theme';
 import { DoctorProfileModal } from '../../components/DoctorProfileModal';
 import { DoctorResultCard } from '../../components/DoctorResultCard';
-import { useVoiceSearchContext } from '../../lib/VoiceSearchContext';
+import { useVoiceSearchStore } from '../../store/voiceSearchStore';
 
 type SortMode = 'recommended' | 'top_rated' | 'fee_low';
 
@@ -43,8 +43,11 @@ function getFee(doctor: any): number {
 
 export default function FindDoctorsPage() {
   const router = useRouter();
+  const navigation = useNavigation();
+  const scrollViewRef = useRef<ScrollView>(null);
+  const insets = useSafeAreaInsets();
   const token = useAuthToken();
-  const { requestVoiceModal } = useVoiceSearchContext();
+  const openVoiceSearch = useVoiceSearchStore((state) => state.open);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -63,16 +66,23 @@ export default function FindDoctorsPage() {
   const [aiCount, setAiCount] = useState(0);
   const [isAiSearching, setIsAiSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
+  const [locationCoords, setLocationCoords] = useState<PatientCoords | null>(null);
+  const [isLocating, setIsLocating] = useState(false);
+  const isLocationActive = locationCoords !== null;
 
-  const fetchDoctors = useCallback(async () => {
+  const fetchDoctors = useCallback(async (coords?: PatientCoords | null) => {
     try {
-      const response = await fetchWithAuth('/api/doctors/find-all', token);
+      const endpoint = coords
+        ? `/api/doctors/find-all?lat=${encodeURIComponent(coords.latitude)}&lng=${encodeURIComponent(coords.longitude)}`
+        : '/api/doctors/find-all';
+      const response = await fetchWithAuth(endpoint, token);
       const data = await response.json();
 
       const list = normalizeDoctorList(data);
 
       if (list) {
-        setDoctors(cleanDoctorList(list));
+        const cleaned = cleanDoctorList(list);
+        setDoctors(coords ? sortDoctorsByLocation(cleaned, coords) : cleaned);
         setListSource('all');
       } else if (data?.error) {
         setError(data.error);
@@ -95,8 +105,34 @@ export default function FindDoctorsPage() {
   const retryFetch = useCallback(() => {
     setLoading(true);
     setError('');
-    fetchDoctors();
-  }, [fetchDoctors]);
+    fetchDoctors(locationCoords);
+  }, [fetchDoctors, locationCoords]);
+
+  const toggleLocationSearch = useCallback(async () => {
+    if (isLocating) return;
+    if (locationCoords) {
+      setLocationCoords(null);
+      setSearchError('');
+      await fetchDoctors(null);
+      return;
+    }
+
+    setIsLocating(true);
+    setSearchError('');
+    try {
+      const result = await getPatientLocation();
+      if (!result.ok) {
+        setSearchError(result.message);
+        return;
+      }
+      setLocationCoords(result.coords);
+      setSortMode('recommended');
+      setListSource('all');
+      await fetchDoctors(result.coords);
+    } finally {
+      setIsLocating(false);
+    }
+  }, [isLocating, locationCoords, fetchDoctors]);
 
   const runAiSearch = useCallback(async (rawQuery: string) => {
     const symptoms = rawQuery.trim();
@@ -142,13 +178,6 @@ export default function FindDoctorsPage() {
       setIsAiSearching(false);
     }
   }, [token]);
-
-  const { isListening, interimTranscript, start, stop } = useVoiceSearch({
-    onFinalTranscript: (transcript) => {
-      setSearchQuery(transcript);
-      runAiSearch(transcript);
-    },
-  });
 
   const allSpecs = useMemo(
     () => Array.from(new Set(doctors.flatMap(getSpecs))).sort(),
@@ -201,43 +230,64 @@ export default function FindDoctorsPage() {
   const activeFilterCount =
     (selectedSpec !== 'all' ? 1 : 0) + (selectedCity !== 'all' ? 1 : 0) + (sortMode !== 'recommended' ? 1 : 0);
 
+  useEffect(() => {
+    if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+      UIManager.setLayoutAnimationEnabledExperimental(true);
+    }
+  }, []);
+
+  const toggleFilters = useCallback(() => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setShowFilters((prev) => {
+      const next = !prev;
+      if (next) {
+        requestAnimationFrame(() => {
+          scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+        });
+      }
+      return next;
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerRight: () => (
+        <TouchableOpacity
+          onPress={toggleFilters}
+          activeOpacity={0.7}
+          style={[
+            styles.headerFilterButton,
+            showFilters && styles.headerFilterButtonActive,
+          ]}
+          accessibilityLabel={showFilters ? 'Hide filters' : 'Show filters'}
+        >
+          <Filter
+            size={18}
+            color={showFilters ? '#048256' : '#ffffff'}
+          />
+          {activeFilterCount > 0 && (
+            <View style={styles.headerFilterBadge}>
+              <Text style={styles.headerFilterBadgeText}>{activeFilterCount}</Text>
+            </View>
+          )}
+        </TouchableOpacity>
+      ),
+    });
+  }, [navigation, showFilters, activeFilterCount, toggleFilters]);
+
   return (
-    <SafeAreaView style={styles.container} edges={['bottom']}>
-      <Stack.Screen
-        options={{
-          title: 'Find Doctors',
-          headerRight: () => (
-            <TouchableOpacity
-              onPress={() => setShowFilters((v) => !v)}
-              activeOpacity={0.7}
-              style={[
-                styles.headerFilterButton,
-                showFilters && styles.headerFilterButtonActive,
-              ]}
-              accessibilityLabel={showFilters ? 'Hide filters' : 'Show filters'}
-            >
-              <Filter
-                size={18}
-                color={showFilters || activeFilterCount > 0 ? '#048256' : '#374151'}
-              />
-              {activeFilterCount > 0 && (
-                <View style={styles.headerFilterBadge}>
-                  <Text style={styles.headerFilterBadgeText}>{activeFilterCount}</Text>
-                </View>
-              )}
-            </TouchableOpacity>
-          ),
-        }}
-      />
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <Stack.Screen options={{ title: 'Find Doctors' }} />
       <ScrollView 
-        contentContainerStyle={styles.scrollContent}
+        ref={scrollViewRef}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(120, 96 + insets.bottom) }]}
         refreshControl={
           <RefreshControl 
             refreshing={refreshing} 
             onRefresh={async () => {
               setRefreshing(true);
               try {
-                await fetchDoctors();
+                await fetchDoctors(locationCoords);
               } finally {
                 setRefreshing(false);
               }
@@ -251,8 +301,10 @@ export default function FindDoctorsPage() {
             <Search size={20} color="#6b7280" style={styles.searchInputIcon} />
             <TextInput
               style={styles.searchTextInput}
-              placeholder="Search name, speciality or city..."
+              placeholder="Search doctor, speciality..."
               placeholderTextColor="#9ca3af"
+              numberOfLines={1}
+              multiline={false}
               value={searchQuery}
               onChangeText={(text) => {
                 setSearchQuery(text);
@@ -269,7 +321,20 @@ export default function FindDoctorsPage() {
               editable={!isAiSearching}
             />
             <TouchableOpacity
-              onPress={requestVoiceModal}
+              onPress={toggleLocationSearch}
+              disabled={isAiSearching || isLocating}
+              style={[styles.locationButton, isLocationActive && styles.locationButtonActive]}
+              accessibilityLabel={isLocationActive ? 'Clear nearby location sort' : 'Sort doctors by nearest location'}
+            >
+              {isLocating ? (
+                <ActivityIndicator size="small" color="#048256" />
+              ) : (
+                <MapPin size={19} color={isLocationActive ? '#048256' : '#030315'} />
+              )}
+            </TouchableOpacity>
+            <View style={styles.searchIconSeparator} />
+            <TouchableOpacity
+              onPress={openVoiceSearch}
               disabled={isAiSearching}
               style={styles.micButton}
               accessibilityLabel="Search by voice"
@@ -278,21 +343,12 @@ export default function FindDoctorsPage() {
             </TouchableOpacity>
           </View>
 
-          {isListening ? (
-            <View style={styles.listeningRow}>
-              <ActivityIndicator size="small" color="#2da866" />
-              <Text style={styles.listeningText} numberOfLines={1}>
-                {interimTranscript ? `Listening: ${interimTranscript}` : 'Listening... describe your symptoms'}
-              </Text>
-            </View>
-          ) : null}
-
           {searchError ? <Text style={styles.inlineError}>{searchError}</Text> : null}
 
           {showFilters ? (
             <View style={styles.filtersBox}>
               <Text style={styles.filterLabel}>Speciality</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalChipRow}>
                 {['all', ...allSpecs].map((spec) => (
                   <TouchableOpacity
                     key={spec}
@@ -309,7 +365,7 @@ export default function FindDoctorsPage() {
               {allCities.length > 0 ? (
                 <>
                   <Text style={styles.filterLabel}>City</Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalChipRow}>
                     {['all', ...allCities].map((city) => (
                       <TouchableOpacity
                         key={city}
@@ -382,6 +438,7 @@ export default function FindDoctorsPage() {
           <View style={styles.resultsSection}>
             <Text style={styles.resultsCount}>
               {filteredDoctors.length} result{filteredDoctors.length === 1 ? '' : 's'}
+              {isLocationActive ? ' · Sorted by nearest to you' : ''}
             </Text>
             {filteredDoctors.length === 0 ? (
               <View style={styles.emptyContainer}>
@@ -392,6 +449,7 @@ export default function FindDoctorsPage() {
                 <DoctorResultCard
                   key={doctor?.did || doctor?.id || index}
                   doctor={doctor}
+                  showDistance={isLocationActive}
                   onPress={(selected) => {
                     setSelectedDoctor(selected);
                     setModalVisible(true);
@@ -432,16 +490,16 @@ const styles = StyleSheet.create({
     height: 36,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: '#e5e7eb',
+    borderColor: 'rgba(255,255,255,0.35)',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 4,
-    backgroundColor: '#fff',
+    backgroundColor: 'rgba(255,255,255,0.15)',
     position: 'relative',
   },
   headerFilterButtonActive: {
-    borderColor: '#048256',
-    backgroundColor: '#ECFDF5',
+    borderColor: '#ffffff',
+    backgroundColor: '#ffffff',
   },
   headerFilterBadge: {
     position: 'absolute',
@@ -451,6 +509,8 @@ const styles = StyleSheet.create({
     minWidth: 16,
     height: 16,
     borderRadius: 8,
+    borderWidth: 1.5,
+    borderColor: '#ffffff',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 3,
@@ -463,19 +523,23 @@ const styles = StyleSheet.create({
   searchBar: { marginBottom: 20 },
   searchInputRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f3f4f6', borderRadius: 12, paddingHorizontal: 16, height: 52 },
   searchInputIcon: { marginRight: 10 },
-  searchTextInput: { flex: 1, fontSize: 15, color: '#030315', paddingVertical: 12 },
-  micButton: { width: 36, alignItems: 'center', justifyContent: 'center', marginLeft: 6 },
+  searchTextInput: { flex: 1, fontSize: 14, color: '#030315', paddingVertical: 0, textAlignVertical: 'center' },
+  locationButton: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', marginLeft: 4 },
+  locationButtonActive: { backgroundColor: '#EDF7E3', borderWidth: 1, borderColor: '#048256' },
+  searchIconSeparator: { width: 1, height: 20, backgroundColor: '#9CA3AF', marginHorizontal: 4 },
+  micButton: { width: 36, alignItems: 'center', justifyContent: 'center', marginLeft: 0 },
   micButtonActive: { backgroundColor: '#ef4444' },
   listeningRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, paddingHorizontal: 8 },
   listeningText: { flex: 1, fontSize: 12, color: '#6b7280' },
   inlineError: { color: '#ef4444', fontSize: 12, marginTop: 10, marginLeft: 4 },
   filtersBox: { marginTop: 8, backgroundColor: '#f9fafb', borderRadius: 12, padding: 12 },
   filterLabel: { fontSize: 12, fontFamily: FONTS.bold, color: '#6b7280', marginTop: 8, marginBottom: 6 },
+  horizontalChipRow: { flexDirection: 'row', gap: 8, paddingBottom: 4 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingBottom: 4 },
   chip: { borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#fff', borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8 },
-  chipActive: { backgroundColor: '#030315', borderColor: '#030315' },
+  chipActive: { backgroundColor: '#EDF7E3', borderColor: '#048256' },
   chipText: { fontSize: 13, color: '#374151' },
-  chipTextActive: { color: '#fff', fontFamily: FONTS.semiBold },
+  chipTextActive: { color: '#048256', fontFamily: FONTS.semiBold },
   aiLoading: { paddingVertical: 12, alignItems: 'center' },
   aiBanner: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, backgroundColor: '#048256', borderWidth: 1, borderColor: '#048256', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 12, marginBottom: 16 },
   aiBannerText: { flex: 1, fontSize: 12, color: '#030315', fontFamily: FONTS.semiBold },

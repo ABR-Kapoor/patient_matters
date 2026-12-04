@@ -33,10 +33,15 @@ export async function POST(request: NextRequest) {
 
     const [doctor] = await sql`
       SELECT
-        did,
-        consultation_fee
-      FROM doctors
-      WHERE did = ${did}
+        d.did,
+        d.consultation_fee
+      FROM doctors d
+      JOIN users u ON u.uid = d.uid
+      WHERE d.did = ${did}
+        AND COALESCE(d.is_verified, false) = true
+        AND COALESCE(d.verification_rejected, false) = false
+        AND COALESCE(u.is_active, false) = true
+        AND u.role = 'doctor'
     `;
 
     if (!doctor) {

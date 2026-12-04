@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, Modal, TouchableOpacity, ScrollView, Dimensions, Platform, ActivityIndicator } from 'react-native';
-import { X, Award, MapPin, Sparkles, Languages, Star } from 'lucide-react-native';
+import { View, Text, StyleSheet, Modal, TouchableOpacity, ScrollView, Dimensions, Platform, ActivityIndicator, LayoutAnimation } from 'react-native';
+import { X, Award, MapPin, Sparkles, Languages, Star, ChevronDown, ChevronUp } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { fetchWithAuth } from '../lib/fetchWithAuth';
 import { useAuthToken } from '../hooks/stubs';
 import { DoctorAvatar } from './DoctorAvatar';
+import { HealthHeaderPattern } from './HealthHeaderPattern';
 
 const { width, height } = Dimensions.get('window');
 
@@ -33,11 +34,19 @@ interface ReviewItem {
   patientName: string | null;
 }
 
+function formatReviewDate(iso: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 export function DoctorProfileModal({ visible, doctor, onClose, onBook }: DoctorProfileModalProps) {
   const token = useAuthToken();
   const [summary, setSummary] = useState<RatingSummary | null>(null);
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [reviewsLoading, setReviewsLoading] = useState(false);
+  const [showAllReviews, setShowAllReviews] = useState(false);
 
   const did = doctor?.did ?? null;
 
@@ -46,13 +55,14 @@ export function DoctorProfileModal({ visible, doctor, onClose, onBook }: DoctorP
     let cancelled = false;
     setSummary(null);
     setReviews([]);
+    setShowAllReviews(false);
     setReviewsLoading(true);
     (async () => {
       try {
         const resolvedToken = typeof token === 'function' ? await token() : token;
         const [sumRes, listRes] = await Promise.all([
           fetchWithAuth(`/api/doctors/${did}/rating-summary`, resolvedToken),
-          fetchWithAuth(`/api/doctors/${did}/reviews?limit=5`, resolvedToken),
+          fetchWithAuth(`/api/doctors/${did}/reviews?limit=50`, resolvedToken),
         ]);
         const sumData = sumRes.ok ? await sumRes.json() : null;
         const listData = listRes.ok ? await listRes.json() : null;
@@ -106,15 +116,17 @@ export function DoctorProfileModal({ visible, doctor, onClose, onBook }: DoctorP
       <SafeAreaView style={styles.overlay}>
         <View style={styles.modalContainer}>
           {/* Close button fixed at top right */}
-          <TouchableOpacity style={styles.closeButton} onPress={onClose}>
-            <X size={24} color="#030315" />
+          <TouchableOpacity style={styles.closeButton} onPress={onClose} activeOpacity={0.8}>
+            <X size={22} color="#ffffff" />
           </TouchableOpacity>
 
           {/* Body */}
           <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} bounces={false}>
             {/* Cover & Avatar Header */}
             <View style={styles.headerArea}>
-              <View style={[styles.coverPhoto, { backgroundColor: '#DCFCE7' }]} />
+              <View style={[styles.coverPhoto, { backgroundColor: '#048256', overflow: 'hidden' }]}>
+                <HealthHeaderPattern />
+              </View>
               <View style={styles.avatarWrapper}>
                 <DoctorAvatar
                   key={doctor?.did ?? doctor?.id ?? docName}
@@ -158,6 +170,12 @@ export function DoctorProfileModal({ visible, doctor, onClose, onBook }: DoctorP
                 </View>
               )}
 
+              {/* Bio / About */}
+              <View style={styles.aboutSection}>
+                <Text style={styles.sectionTitle}>About</Text>
+                <Text style={styles.bioText}>{bio}</Text>
+              </View>
+
               {/* Rating summary: real aggregate only, or "New" when unrated */}
               <View style={styles.ratingSection}>
                 <Text style={styles.sectionTitle}>Patient Reviews</Text>
@@ -176,26 +194,50 @@ export function DoctorProfileModal({ visible, doctor, onClose, onBook }: DoctorP
                   <Text style={styles.noReviewsText}>New doctor • no verified reviews yet.</Text>
                 )}
 
-                {reviews.map((item) => (
-                  <View key={item.reviewId} style={styles.reviewCard}>
-                    <View style={styles.reviewCardHeader}>
-                      <Star size={14} color="#F59E0B" fill="#F59E0B" />
-                      <Text style={styles.reviewCardRating}>{item.rating}/5</Text>
-                      {item.patientName ? (
-                        <Text style={styles.reviewCardName} numberOfLines={1}>• {item.patientName}</Text>
-                      ) : null}
-                    </View>
-                    {item.comment ? (
-                      <Text style={styles.reviewCardComment} numberOfLines={4}>{item.comment}</Text>
-                    ) : null}
-                  </View>
-                ))}
-              </View>
+                {reviews.length > 0 && (
+                  <TouchableOpacity
+                    style={styles.seeAllReviewsButton}
+                    activeOpacity={0.8}
+                    onPress={() => {
+                      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                      setShowAllReviews((prev) => !prev);
+                    }}
+                  >
+                    <Text style={styles.seeAllReviewsText}>
+                      {showAllReviews ? 'Hide Reviews' : `See All Reviews (${reviews.length})`}
+                    </Text>
+                    {showAllReviews ? (
+                      <ChevronUp size={18} color="#048256" />
+                    ) : (
+                      <ChevronDown size={18} color="#048256" />
+                    )}
+                  </TouchableOpacity>
+                )}
 
-              {/* Bio / About */}
-              <View style={styles.aboutSection}>
-                <Text style={styles.sectionTitle}>About</Text>
-                <Text style={styles.bioText}>{bio}</Text>
+                {showAllReviews && reviews.map((item) => {
+                  const dateLabel = formatReviewDate(item.createdAt);
+                  return (
+                    <View key={item.reviewId} style={styles.reviewCard}>
+                      <View style={styles.reviewCardHeader}>
+                        <Star size={14} color="#F59E0B" fill="#F59E0B" />
+                        <Text style={styles.reviewCardRating}>{item.rating}/5</Text>
+                        {item.patientName ? (
+                          <Text style={styles.reviewCardName} numberOfLines={1}>• {item.patientName}</Text>
+                        ) : (
+                          <View style={{ flex: 1 }} />
+                        )}
+                        {dateLabel ? (
+                          <Text style={styles.reviewCardDate}>{dateLabel}</Text>
+                        ) : null}
+                      </View>
+                      {item.comment ? (
+                        <Text style={styles.reviewCardComment}>{item.comment}</Text>
+                      ) : (
+                        <Text style={styles.reviewCardNoComment}>Rated without a written comment</Text>
+                      )}
+                    </View>
+                  );
+                })}
               </View>
               
               {/* Pad the bottom for the fixed action bar */}
@@ -248,13 +290,20 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 20,
     right: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.9)',
+    backgroundColor: '#048256',
     width: 40,
     height: 40,
     borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: '#ffffff',
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 10,
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
   },
   avatarWrapper: {
     position: 'absolute',
@@ -373,6 +422,24 @@ const styles = StyleSheet.create({
     color: '#6b7280',
     marginBottom: 12,
   },
+  seeAllReviewsButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#048256',
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    marginBottom: 12,
+  },
+  seeAllReviewsText: {
+    fontSize: 14,
+    fontWeight: 'bold',
+    color: '#048256',
+  },
   reviewCard: {
     backgroundColor: '#f9fafb',
     borderRadius: 12,
@@ -395,11 +462,22 @@ const styles = StyleSheet.create({
     marginLeft: 6,
     flex: 1,
   },
+  reviewCardDate: {
+    fontSize: 11,
+    color: '#9ca3af',
+    marginLeft: 8,
+  },
   reviewCardComment: {
     fontSize: 13,
     color: '#374151',
     marginTop: 6,
     lineHeight: 18,
+  },
+  reviewCardNoComment: {
+    fontSize: 12,
+    color: '#9ca3af',
+    fontStyle: 'italic',
+    marginTop: 4,
   },
   aboutSection: {
     marginBottom: 24,

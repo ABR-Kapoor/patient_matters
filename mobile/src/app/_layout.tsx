@@ -5,8 +5,8 @@ import { Slot, useRouter, useSegments } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import * as SplashScreen from 'expo-splash-screen';
 import React, { useEffect } from 'react';
-import { ActivityIndicator, View, Platform, Text, AppState } from 'react-native';
-import { StatusBar } from 'expo-status-bar';
+import { ActivityIndicator, View, Platform, Text, AppState, StatusBar } from 'react-native';
+import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
 import {
   configureDoseNotifications,
   ensureNotificationPermission,
@@ -18,6 +18,7 @@ import { ErrorBoundary } from '../components/ErrorBoundary';
 import { CallProvider } from '../components/CallProvider';
 import { registerPushNotifications, subscribeToPushTokenChanges } from '../lib/pushNotifications';
 import { toMobileNotificationHref } from '../lib/notificationRoute';
+import VoiceSearchDialog from '../components/VoiceSearchDialog';
 
 export { ErrorBoundary };
 
@@ -114,7 +115,34 @@ function RootLayoutNav() {
   return <Slot />;
 }
 
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+
+function GlobalStatusBar() {
+  const insets = useSafeAreaInsets();
+  return (
+    <>
+      <ExpoStatusBar style="light" />
+      {Platform.OS === 'android' && (
+        <StatusBar barStyle="light-content" backgroundColor="#048256" translucent={false} />
+      )}
+      {insets.top > 0 && (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            height: insets.top,
+            backgroundColor: '#048256',
+            zIndex: 9999,
+            elevation: 9999,
+          }}
+        />
+      )}
+    </>
+  );
+}
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
@@ -139,7 +167,7 @@ export default function RootLayout() {
   if (!publishableKey) {
     return (
       <SafeAreaProvider>
-        <StatusBar style="dark" />
+        <GlobalStatusBar />
         <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f6f7f3', padding: 32 }}>
           <Text style={{ fontSize: 18, fontWeight: '700', color: '#0F172A', marginBottom: 8, textAlign: 'center' }}>
             Configuration Error
@@ -155,7 +183,6 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style="dark" />
       <ErrorBoundary>
         <ClerkProvider publishableKey={publishableKey} tokenCache={tokenCache}>
           <ClerkLoaded>
@@ -163,12 +190,14 @@ export default function RootLayout() {
               <NotificationProvider>
                 <CallProvider>
                   <RootLayoutNav />
+                  <VoiceSearchDialog />
                 </CallProvider>
               </NotificationProvider>
             </LanguageProvider>
           </ClerkLoaded>
         </ClerkProvider>
       </ErrorBoundary>
+      <GlobalStatusBar />
     </SafeAreaProvider>
   );
 }

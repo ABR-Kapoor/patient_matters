@@ -49,6 +49,10 @@ export default function RateDoctorScreen() {
       return;
     }
     const trimmed = comment.trim();
+    if (trimmed.length === 0) {
+      setError('Please write a brief review message before submitting.');
+      return;
+    }
     if (trimmed.length > MAX_COMMENT) {
       setError(`Please keep your feedback under ${MAX_COMMENT} characters.`);
       return;
@@ -59,7 +63,7 @@ export default function RateDoctorScreen() {
       const resolvedToken = typeof token === 'function' ? await token() : token;
       const response = await fetchWithAuth('/api/patient/reviews', resolvedToken, {
         method: 'POST',
-        body: JSON.stringify({ aid, rating, comment: trimmed.length > 0 ? trimmed : null }),
+        body: JSON.stringify({ aid, rating, comment: trimmed }),
       });
       const data = await response.json();
       if (response.ok && data.success) {
@@ -113,19 +117,22 @@ export default function RateDoctorScreen() {
 
         {rating != null ? <Text style={styles.contextHeading}>{HEADINGS[rating - 1]}</Text> : null}
 
-        <Text style={styles.commentLabel}>Tell us more about your experience (optional)</Text>
+        <Text style={styles.commentLabel}>Tell us more about your experience *</Text>
         <TextInput
           style={styles.commentInput}
-          placeholder="Tell us more about your experience (optional)..."
+          placeholder="Write a brief review of your experience..."
           placeholderTextColor="#9ca3af"
           value={comment}
-          onChangeText={(text) => setComment(text.slice(0, MAX_COMMENT))}
+          onChangeText={(text) => {
+            setComment(text.slice(0, MAX_COMMENT));
+            if (error) setError('');
+          }}
           multiline
           numberOfLines={4}
           maxLength={MAX_COMMENT}
           textAlignVertical="top"
           editable={!submitting}
-          accessibilityLabel="Written feedback, optional"
+          accessibilityLabel="Written feedback, required"
         />
         <Text style={styles.counter}>
           {comment.trim().length}/{MAX_COMMENT}
@@ -134,9 +141,9 @@ export default function RateDoctorScreen() {
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
         <TouchableOpacity
-          style={[styles.submitButton, (rating == null || submitting) && styles.submitButtonDisabled]}
+          style={[styles.submitButton, (rating == null || comment.trim().length === 0 || submitting) && styles.submitButtonDisabled]}
           onPress={submit}
-          disabled={rating == null || submitting}
+          disabled={rating == null || comment.trim().length === 0 || submitting}
           activeOpacity={0.85}
         >
           {submitting ? (
