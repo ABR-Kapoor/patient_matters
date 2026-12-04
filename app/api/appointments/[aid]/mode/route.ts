@@ -110,16 +110,17 @@ export async function POST(
 
       // Notify the patient that doctor requested a mode change
       void notifyOnce({
-        recipientUid: appointment.patient_uid,
+        uid: appointment.patient_uid,
         eventKey: `mode_request:${aid}:${targetMode}:${Date.now()}`,
-        channel: PATIENT_PUSH_CHANNEL,
+        type: 'appointment',
+        pushChannelId: PATIENT_PUSH_CHANNEL,
+        actionUrl: NOTIFICATION_URLS.chat(aid),
         title: 'Consultation Mode Change Request',
         body: `Dr. ${appointment.doctor_name} requested to switch your consultation to ${targetModeDisplay}. Please open chat to confirm.`,
-        data: {
-          url: NOTIFICATION_URLS.appointmentChat(aid),
+        metadata: {
           aid,
-          type: 'mode_change_request',
-          targetMode,
+          kind: 'mode_change_request',
+          target_mode: targetMode,
         },
       }).catch((err) => console.warn('[mode route] failed to notify patient:', err));
 
@@ -158,16 +159,17 @@ export async function POST(
 
       // Notify doctor that patient confirmed mode change
       void notifyOnce({
-        recipientUid: appointment.doctor_uid,
+        uid: appointment.doctor_uid,
         eventKey: `mode_confirmed:${aid}:${targetMode}:${Date.now()}`,
-        channel: DOCTOR_PUSH_CHANNEL,
+        type: 'appointment',
+        pushChannelId: DOCTOR_PUSH_CHANNEL,
+        actionUrl: NOTIFICATION_URLS.doctorChat(aid),
         title: 'Consultation Mode Confirmed',
         body: `${appointment.patient_name} confirmed consultation mode: ${targetModeDisplay}.`,
-        data: {
-          url: NOTIFICATION_URLS.appointmentChat(aid),
+        metadata: {
           aid,
-          type: 'mode_change_confirmed',
-          newMode: targetMode,
+          kind: 'mode_change_confirmed',
+          new_mode: targetMode,
         },
       }).catch((err) => console.warn('[mode route] failed to notify doctor:', err));
 
