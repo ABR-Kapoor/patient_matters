@@ -8,7 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useFocusEffect } from 'expo-router';
 import { ArrowDownLeft, ArrowUpRight, Receipt, Wallet } from 'lucide-react-native';
 import { fetchWithAuth } from '../../lib/fetchWithAuth';
@@ -87,7 +87,6 @@ function formatDate(value: string): string {
 
 export default function TransactionsScreen() {
   const token = useAuthToken();
-  const insets = useSafeAreaInsets();
   const isFetchingRef = useRef(false);
 
   const [summary, setSummary] = useState<Summary>({
@@ -198,10 +197,24 @@ export default function TransactionsScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
-      <Stack.Screen options={{ title: 'Transactions' }} />
+      <Stack.Screen
+        options={{
+          title: 'Transactions',
+          headerTitle: 'Transactions',
+          headerTitleAlign: 'center',
+          headerStyle: { backgroundColor: COLORS.background },
+          headerShadowVisible: false,
+          headerTintColor: COLORS.text,
+          headerTitleStyle: {
+            fontSize: 18,
+            fontFamily: FONTS.bold,
+            color: COLORS.text,
+          },
+        }}
+      />
 
       <ScrollView
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(120, 96 + insets.bottom) }]}
+        contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />
@@ -374,7 +387,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 16,
-    paddingBottom: 120,
+    paddingBottom: 36,
   },
   summaryCard: {
     backgroundColor: COLORS.white,

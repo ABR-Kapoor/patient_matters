@@ -107,7 +107,7 @@ export default function AppointmentsPage() {
         setRefreshing(false);
         return;
       }
-      const response = await fetchWithAuth('/api/patient/appointments', resolvedToken);
+      const response = await fetchWithAuth('/api/patient/appointments', resolvedToken, { timeoutMs: 15000 });
       const data = await response.json();
       
       if (data.success) {
@@ -247,7 +247,6 @@ const isUpcoming = activeTab === 'upcoming';
     // Only completed consultations are reviewable, matching the server rule in
     // POST /api/patient/reviews.
     const isCompleted = apt.status === 'completed';
-    const chatArchived = Boolean(apt.chatArchived ?? apt.chat_archived);
     const myReview = apt.myReview || null;
     const myRating = myReview ? Number(myReview.rating) : null;
 
@@ -378,7 +377,7 @@ const isUpcoming = activeTab === 'upcoming';
                   <Text style={styles.cancelButtonText}>Cancel</Text>
                 </TouchableOpacity>
 
-                {(apt.status === 'confirmed' || apt.status === 'in_progress') && !chatArchived && (
+                {(apt.status === 'confirmed' || apt.status === 'in_progress') && (
                   <TouchableOpacity 
                     style={styles.chatButton} 
                     onPress={() => router.push(`/chat/${apt.aid}`)}
@@ -438,10 +437,19 @@ const isUpcoming = activeTab === 'upcoming';
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
-      <Stack.Screen
-        options={{
-          title: 'Appointments',
-        }}
+      <Stack.Screen 
+        options={{ 
+          headerTitle: () => (
+            <View style={{ alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ fontSize: 18, fontFamily: FONTS.bold, color: COLORS.text }}>Appointments</Text>
+              <Text style={{ fontSize: 12, fontFamily: FONTS.medium, color: COLORS.gray, marginTop: 1 }}>Consultation schedule</Text>
+            </View>
+          ),
+          headerTitleAlign: 'center',
+          headerStyle: { backgroundColor: COLORS.background }, 
+          headerShadowVisible: false, 
+          headerTintColor: COLORS.text,
+        }} 
       />
       <ScrollView 
         contentContainerStyle={styles.scrollContent}
