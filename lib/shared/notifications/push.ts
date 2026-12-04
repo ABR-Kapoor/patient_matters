@@ -2,7 +2,7 @@ import sql from '@/lib/db';
 
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
 const EXPO_RECEIPTS_URL = 'https://exp.host/--/api/v2/push/getReceipts';
-const PUSH_CHUNK_SIZE = 1;
+const PUSH_CHUNK_SIZE = 100;
 
 export interface PushMessage {
     title: string;
@@ -10,9 +10,6 @@ export interface PushMessage {
     data?: Record<string, unknown>;
     sound?: 'default' | null;
     channelId?: string;
-    icon?: string;
-    color?: string;
-    imageUrl?: string;
 }
 
 interface ExpoTicket {
@@ -27,17 +24,6 @@ interface ExpoTicket {
 
 function isExpoPushToken(token: string): boolean {
     return /^(Exponent|Expo)PushToken\[[^\]]+\]$/.test(token);
-}
-
-function normalizeImageUrl(value?: string): string | null {
-    if (!value) return null;
-    try {
-        const url = new URL(value.trim());
-        if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-        return url.toString();
-    } catch {
-        return null;
-    }
 }
 
 function withServiceAuth(headers: Record<string, string>): Record<string, string> {
@@ -56,17 +42,13 @@ async function removeInvalidTokens(tokens: string[]): Promise<void> {
 }
 
 async function sendChunk(tokens: string[], message: PushMessage): Promise<ExpoTicket[]> {
-    const imageUrl = normalizeImageUrl(message.imageUrl);
     const payload = tokens.map((to) => ({
         to,
         title: message.title,
         body: message.body,
         sound: message.sound === null ? null : (message.sound || 'default'),
         priority: 'high',
-        icon: message.icon || 'notification_icon',
-        color: message.color || (message.channelId?.includes('doctor') ? '#208aef' : '#048256'),
         ...(message.channelId ? { channelId: message.channelId } : {}),
-        ...(imageUrl ? { richContent: { image: imageUrl } } : {}),
         data: message.data || {},
     }));
 
