@@ -40,7 +40,10 @@ async function getRealDoctorsWithAI(symptoms: string) {
             SELECT d.*, u.name, u.email, u.profile_image_url
             FROM doctors d
             JOIN users u ON d.uid = u.uid
-            WHERE COALESCE(d.verification_rejected, false) = false
+            WHERE COALESCE(d.is_verified, false) = true
+                AND COALESCE(d.verification_rejected, false) = false
+                AND COALESCE(u.is_active, false) = true
+                AND u.role = 'doctor'
                 AND u.name IS NOT NULL AND TRIM(u.name) <> ''
                 AND u.phone IS NOT NULL AND TRIM(u.phone) <> ''
                 -- AND u.profile_image_url IS NOT NULL

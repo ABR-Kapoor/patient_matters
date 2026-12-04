@@ -112,7 +112,17 @@ export default function NotificationsPage() {
         </div>
       ) : (
         <div className="space-y-3">
-          {notifications.map((notification) => (
+          {notifications.map((notification) => {
+            const meta = notification.metadata || {};
+            const isBroadcast = meta.kind === 'admin_push';
+            const isConfirmedConsultation =
+              !isBroadcast &&
+              (String(meta.status || '').toLowerCase() === 'confirmed' ||
+                (notification.type === 'appointment' &&
+                  /confirmed/i.test(String(notification.title || ''))));
+            const showImage =
+              Boolean(notification.image_url) && (isBroadcast || isConfirmedConsultation);
+            return (
             <button
               key={notification.notification_id}
               type="button"
@@ -124,9 +134,9 @@ export default function NotificationsPage() {
               }`}
             >
               <div className="flex items-start gap-3">
-                {notification.image_url ? (
+                {showImage ? (
                   <img
-                    src={notification.image_url}
+                    src={notification.image_url || ''}
                     alt=""
                     className="w-10 h-10 rounded-full object-cover shrink-0"
                   />
@@ -156,7 +166,8 @@ export default function NotificationsPage() {
                 )}
               </div>
             </button>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

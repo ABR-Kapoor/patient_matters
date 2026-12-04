@@ -12,14 +12,16 @@ export async function GET(
             return NextResponse.json({ error: 'Doctor ID is required' }, { status: 400 });
         }
 
-        // Fetch doctor with user details. Hidden only if an admin explicitly rejected them,
-        // otherwise booking a pending doctor 404s and the patient cannot proceed.
+        // Fetch doctor with user details. Only admin-approved doctors are exposed to patients.
         const [doctor] = await sql`
             SELECT d.*, u.name, u.email, u.phone, u.profile_image_url
             FROM doctors d
             JOIN users u ON d.uid = u.uid
             WHERE d.did = ${did}
+                AND COALESCE(d.is_verified, false) = true
                 AND COALESCE(d.verification_rejected, false) = false
+                AND COALESCE(u.is_active, false) = true
+                AND u.role = 'doctor'
         `;
 
         if (!doctor) {

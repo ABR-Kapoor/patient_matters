@@ -35,6 +35,14 @@ export function cleanDoctorList(list: any[]): any[] {
     // A malformed row would throw during render and blank the whole list.
     if (!doctor || typeof doctor !== 'object') return false;
 
+    // Defensive check: a doctor must be approved by an admin before patients see them.
+    // AI recommendations do not carry these fields, so they are unaffected.
+    if (doctor.is_verified !== undefined && doctor.is_verified !== true) return false;
+    if (doctor.verification_rejected === true) return false;
+    if (doctor.verificationStatus !== undefined && doctor.verificationStatus !== 'verified') {
+      return false;
+    }
+
     const key = doctor.did ?? doctor.id ?? null;
     if (key == null) return true;
     if (seen.has(key)) return false;

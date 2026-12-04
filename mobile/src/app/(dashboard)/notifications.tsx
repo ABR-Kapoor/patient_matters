@@ -14,7 +14,7 @@ const COLORS = {
   text: '#030315',
   background: '#F2F1F0',
   white: '#FFFFFF',
-  gray: '#9CA3AF',
+  gray: '#4B5563',
   lightGray: '#E5E7EB',
   danger: '#EF4444',
   dangerLight: '#FEE2E2',
@@ -69,22 +69,7 @@ export default function NotificationsPage() {
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
-      <Stack.Screen 
-        options={{ 
-          title: 'Notifications',
-          headerTitle: 'Notifications',
-          headerRight: () => null,
-          headerTitleAlign: 'center',
-          headerStyle: { backgroundColor: COLORS.background }, 
-          headerShadowVisible: false, 
-          headerTintColor: COLORS.text,
-          headerTitleStyle: {
-            fontSize: 18,
-            fontFamily: FONTS.bold,
-            color: COLORS.text,
-          },
-        }} 
-      />
+      <Stack.Screen options={{ title: 'Notifications', headerRight: () => null }} />
 
       {/* Sub-header below navbar: "All notification" on left, "Mark all as read" on right */}
       <View style={styles.subHeaderBar}>
@@ -131,7 +116,17 @@ export default function NotificationsPage() {
               /medicine|dose|medication|reminder/i.test(
                 `${notification.title || ''} ${notification.body || notification.message || ''}`
               );
-            const doctorPic = notification.image_url || meta?.image_url || meta?.avatar_url || null;
+            // Broadcasts (admin announcements) keep their own attached image.
+            const isBroadcast = meta?.kind === 'admin_push';
+            const notificationImage = notification.image_url || meta?.image_url || null;
+            // The doctor's photo is only meaningful once the doctor has confirmed
+            // the consultation — other appointment updates show no avatar.
+            const metaStatus = String(meta?.status || '').toLowerCase();
+            const isConfirmedConsultation =
+              !isBroadcast &&
+              (metaStatus === 'confirmed' ||
+                (isApt && /confirmed/i.test(String(notification.title || ''))));
+            const doctorPic = notificationImage || meta?.avatar_url || null;
             const doctorSeed = notification.doctor_name || meta?.doctor_name || meta?.did || 'Doctor';
 
             return (
@@ -148,15 +143,15 @@ export default function NotificationsPage() {
                 activeOpacity={0.85}
               >
                 <View style={styles.avatarContainer}>
-                  {isApt ? (
+                  {isConfirmedConsultation ? (
                     <DoctorAvatar
                       key={notification.notification_id + (doctorPic || '')}
                       uri={doctorPic}
                       seed={doctorSeed}
                       style={styles.avatar}
                     />
-                  ) : notification.image_url || meta?.image_url ? (
-                    <Image source={{ uri: notification.image_url || meta?.image_url }} style={styles.avatar} />
+                  ) : isBroadcast && notificationImage ? (
+                    <Image source={{ uri: notificationImage }} style={styles.avatar} />
                   ) : (
                     <View style={styles.avatarPlaceholder}>
                       {isMed ? (
@@ -183,9 +178,9 @@ export default function NotificationsPage() {
                   </Text>
                   <View style={styles.statusIcon}>
                     {notification.is_read ? (
-                      <CheckCircle2 size={18} color="#059669" fill="#059669" stroke="#FFF" />
+                      <CheckCircle2 size={18} color={COLORS.primary} />
                     ) : (
-                      <CheckCircle2 size={18} color="#A7F3D0" fill="#A7F3D0" stroke="#FFF" />
+                      <View style={styles.unreadDot} />
                     )}
                   </View>
                 </View>
@@ -231,12 +226,11 @@ const styles = StyleSheet.create({
     alignItems: 'center', 
     justifyContent: 'center',
     padding: 32, 
-    marginTop: 32,
-    borderWidth: 1.5,
-    borderColor: '#cbd5e1',
-    borderStyle: 'dashed',
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: COLORS.lightGray,
     borderRadius: 16,
-    backgroundColor: '#f8fafc',
+    backgroundColor: COLORS.white,
   },
   emptyTitle: { fontSize: 18, fontFamily: FONTS.bold, color: COLORS.text, marginTop: 12, marginBottom: 4 },
   emptySubtitle: { fontSize: 14, color: COLORS.gray, fontFamily: FONTS.regular, textAlign: 'center' },
@@ -245,42 +239,32 @@ const styles = StyleSheet.create({
     flexDirection: 'row', 
     backgroundColor: COLORS.white, 
     paddingVertical: 14, 
-    paddingHorizontal: 16, 
+    paddingHorizontal: 14, 
     marginBottom: 12, 
     borderRadius: 16, 
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    shadowColor: '#000', 
-    shadowOffset: { width: 0, height: 2 }, 
-    shadowOpacity: 0.06, 
-    shadowRadius: 8, 
-    elevation: 2, 
+    borderColor: '#CBD5E1',
     alignItems: 'center' 
   },
   unreadCard: { 
-    backgroundColor: COLORS.white, 
-    borderWidth: 1.5, 
-    borderColor: COLORS.primary,
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.12,
-    shadowRadius: 10,
-    elevation: 3,
+    backgroundColor: '#F7FCF3', 
+    borderColor: '#9FD37F',
   },
   
-  avatarContainer: { marginRight: 14 },
-  avatar: { width: 52, height: 52, borderRadius: 12, backgroundColor: COLORS.lightGray },
-  avatarPlaceholder: { width: 52, height: 52, borderRadius: 12, backgroundColor: '#E2E8F0', alignItems: 'center', justifyContent: 'center' },
+  avatarContainer: { marginRight: 12 },
+  avatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: COLORS.lightGray },
+  avatarPlaceholder: { width: 48, height: 48, borderRadius: 24, backgroundColor: COLORS.primaryLight, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontSize: 18, fontFamily: FONTS.bold, color: COLORS.primary },
   
-  notificationContent: { flex: 1, justifyContent: 'center', paddingRight: 8 },
-  notificationTitle: { fontSize: 16, fontFamily: FONTS.medium, color: COLORS.text, marginBottom: 4 },
+  notificationContent: { flex: 1, justifyContent: 'center', paddingRight: 10 },
+  notificationTitle: { fontSize: 15, fontFamily: FONTS.medium, color: COLORS.text, marginBottom: 3 },
   unreadText: { fontFamily: FONTS.bold },
-  notificationMessage: { fontSize: 14, color: COLORS.gray, fontFamily: FONTS.regular, lineHeight: 20 },
+  notificationMessage: { fontSize: 13, color: COLORS.gray, fontFamily: FONTS.regular, lineHeight: 18 },
   
-  rightSide: { alignItems: 'flex-end', justifyContent: 'space-between', height: 56 },
-  notificationTime: { fontSize: 12, color: COLORS.gray, fontFamily: FONTS.regular },
+  rightSide: { alignItems: 'flex-end', justifyContent: 'space-between', height: 48 },
+  notificationTime: { fontSize: 11, color: COLORS.gray, fontFamily: FONTS.regular },
   statusIcon: { marginTop: 'auto', marginBottom: 2 },
+  unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.primary },
 });
 
 
