@@ -23,13 +23,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'rating must be 1-5' }, { status: 400 });
     }
 
-    let c: string | null = null;
-    if (comment !== undefined && comment !== null) {
-      c = String(comment).trim();
-      if (c.length > 500) {
-        return NextResponse.json({ success: false, error: 'comment must be <= 500 characters' }, { status: 400 });
-      }
-      if (c.length === 0) c = null;
+    const c = comment !== undefined && comment !== null ? String(comment).trim() : '';
+    if (c.length === 0) {
+      return NextResponse.json({ success: false, error: 'Review comment is required' }, { status: 400 });
+    }
+    if (c.length > 500) {
+      return NextResponse.json({ success: false, error: 'comment must be <= 500 characters' }, { status: 400 });
     }
 
     const owned = await requireOwnAppointment(identity.data, aid);

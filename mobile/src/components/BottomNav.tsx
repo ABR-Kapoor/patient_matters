@@ -1,15 +1,13 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Platform, Modal } from 'react-native';
-import { Image } from 'expo-image';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter, usePathname } from 'expo-router';
 import { Home, Search, Calendar, FileText } from 'lucide-react-native';
 import { COLORS, FONTS } from '@/constants/theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useVoiceSearch } from '@/hooks/useVoiceSearch';
-import { useVoiceSearchContext } from '@/lib/VoiceSearchContext';
 import { ElevenLabsVoiceOrb } from '@/components/ElevenLabsVoiceOrb';
 import { useAuthToken } from '@/hooks/stubs';
 import { fetchWithAuth } from '@/lib/fetchWithAuth';
+import { useVoiceSearchStore } from '@/store/voiceSearchStore';
 
 export default function BottomNav() {
   const router = useRouter();
@@ -17,37 +15,8 @@ export default function BottomNav() {
   const insets = useSafeAreaInsets();
   const token = useAuthToken();
   const [unreadCount, setUnreadCount] = useState(0);
-  const [isVoiceModalOpen, setVoiceModalOpen] = useState(false);
-  const { publishTranscript, isVoiceModalRequested, consumeVoiceModalRequest } = useVoiceSearchContext();
-
-  const { isListening, interimTranscript, start, stop, cancel } = useVoiceSearch({
-    onFinalTranscript: (transcript) => {
-      setVoiceModalOpen(false);
-      if (transcript.trim()) {
-        publishTranscript(transcript);
-        if (pathname !== '/') {
-          router.replace('/');
-        }
-      }
-    },
-  });
-
-  const handleOpenVoice = () => {
-    setVoiceModalOpen(true);
-    start();
-  };
-
-  React.useEffect(() => {
-    if (isVoiceModalRequested) {
-      consumeVoiceModalRequest();
-      handleOpenVoice();
-    }
-  }, [isVoiceModalRequested, consumeVoiceModalRequest]);
-
-  const handleCloseVoice = () => {
-    cancel();
-    setVoiceModalOpen(false);
-  };
+  const voiceVisible = useVoiceSearchStore((s) => s.visible);
+  const openVoiceSearch = useVoiceSearchStore((s) => s.open);
 
   const isCheckingRef = React.useRef(false);
 
@@ -59,7 +28,7 @@ export default function BottomNav() {
       try {
         const resolvedToken = typeof token === 'function' ? await token() : token;
         if (!resolvedToken || !isMounted) return;
-        const res = await fetchWithAuth('/api/patient/appointments', resolvedToken, { timeoutMs: 20000 });
+        const res = await fetchWithAuth('/api/patient/appointments', resolvedToken);
         const data = await res.json();
         if (data?.success && Array.isArray(data.appointments) && isMounted) {
           const totalUnread = data.appointments.reduce((sum: number, apt: any) => {
@@ -132,47 +101,12 @@ export default function BottomNav() {
       <View style={styles.centerButtonOuter}>
         <TouchableOpacity 
           style={styles.centerButton} 
-          onPress={handleOpenVoice}
+          onPress={openVoiceSearch}
           activeOpacity={0.85}
         >
-          <ElevenLabsVoiceOrb size={54} isListening={isListening || isVoiceModalOpen} />
+          <ElevenLabsVoiceOrb size={54} isListening={voiceVisible} />
         </TouchableOpacity>
       </View>
-
-      <Modal
-        visible={isVoiceModalOpen}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={handleCloseVoice}
-      >
-        <View style={styles.modalOverlay}>
-          <TouchableOpacity 
-            style={styles.modalBackground} 
-            activeOpacity={1} 
-            onPress={handleCloseVoice} 
-          />
-          <View style={[styles.modalContent, { paddingBottom: insets.bottom + 20 }]}>
-            <View style={styles.modalHandle} />
-            <TouchableOpacity 
-              style={styles.voiceOrbContainer}
-              onPress={() => isListening ? stop() : start()}
-              activeOpacity={0.8}
-            >
-              <ElevenLabsVoiceOrb size={170} isListening={isListening} showModalCircleRings={true} />
-            </TouchableOpacity>
-            <View style={styles.voicePrompt}>
-              <Text style={styles.voiceText}>
-                {interimTranscript === 'Processing...' ? 'Processing...' : 'Listening...'}
-              </Text>
-              {isListening && (
-                <TouchableOpacity onPress={stop} accessibilityRole="button">
-                  <Text style={styles.stopListeningText}>Tap to stop</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
@@ -268,53 +202,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-  },
-  modalOverlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  modalBackground: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0, 0, 0, 0.4)',
-  },
-  modalContent: {
-    backgroundColor: '#F9FAFB', // Off-white theme color
-    borderTopLeftRadius: 32,
-    borderTopRightRadius: 32,
-    minHeight: '55%',
-    alignItems: 'center',
-    paddingTop: 12,
-    paddingHorizontal: 24,
-  },
-  modalHandle: {
-    width: 48,
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: '#E5E7EB', // lighter handle for off-white bg
-    marginBottom: 40,
-  },
-  voiceOrbContainer: {
-    width: 200,
-    height: 200,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 40,
-  },
-  voiceText: {
-    color: '#111827', // Dark text for contrast on off-white
-    fontSize: 22,
-    fontFamily: FONTS.semiBold,
-    textAlign: 'center',
-    lineHeight: 32,
-    paddingHorizontal: 16,
-  },
-  voicePrompt: {
-    alignItems: 'center',
-  },
-  stopListeningText: {
-    color: '#EF4444',
-    fontSize: 16,
-    fontFamily: FONTS.semiBold,
-    marginTop: 36,
   },
 });

@@ -56,7 +56,7 @@ export const API_BASE_URL = resolveApiBaseUrl();
 // and every caller keeps its spinner up forever. The backend can sit on a dead
 // database for its own connect_timeout before giving up, so the client has to have
 // its own deadline. Callers can override it per request via `options.timeoutMs`.
-const DEFAULT_TIMEOUT_MS = 30000;
+const DEFAULT_TIMEOUT_MS = 45000;
 
 export class RequestTimeoutError extends Error {
   readonly endpoint: string;
@@ -70,7 +70,12 @@ export class RequestTimeoutError extends Error {
   }
 }
 
-export async function fetchWithAuth(endpoint: string, tokenFnOrString: any, options: RequestInit = {}) {
+export type FetchWithAuthOptions = RequestInit & {
+  timeoutMs?: number;
+  logTimeout?: boolean;
+};
+
+export async function fetchWithAuth(endpoint: string, tokenFnOrString: any, options: FetchWithAuthOptions = {}) {
   const url = `${API_BASE_URL}${endpoint}`;
   
   // Resolve token. On cold start Clerk is still hydrating, so a single quick
@@ -88,32 +93,31 @@ export async function fetchWithAuth(endpoint: string, tokenFnOrString: any, opti
   if (!token) {
     console.warn(`[fetchWithAuth] No token available for ${endpoint} – request will be unauthenticated`);
   }
-
+  
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const headers = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...options.headers,
   };
-
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, signal: callerSignal, ...restOptions } = options as RequestInit & {
-    timeoutMs?: number;
-  };
-
+  
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, logTimeout = true, signal: callerSignal, ...restOptions } = options;
+  
   const controller = new AbortController();
   let timedOut = false;
-
+  
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
   }, timeoutMs);
-
+  
   // Let a caller-supplied signal (e.g. a screen unmounting) cancel the request too.
   const onCallerAbort = () => controller.abort();
   if (callerSignal) {
     if (callerSignal.aborted) controller.abort();
     else callerSignal.addEventListener('abort', onCallerAbort);
   }
-
+  
   try {
     const response = await fetch(url, {
       ...restOptions,
@@ -123,7 +127,7 @@ export async function fetchWithAuth(endpoint: string, tokenFnOrString: any, opti
     return response;
   } catch (error) {
     if (timedOut) {
-      console.error(`[fetchWithAuth] Timed out after ${timeoutMs}ms: ${url}`);
+      if (logTimeout) console.error(`[fetchWithAuth] Timed out after ${timeoutMs}ms: ${url}`);
       throw new RequestTimeoutError(endpoint, timeoutMs);
     }
     console.error(`Error fetching ${url}:`, error);

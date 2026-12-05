@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, ScrollView, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, SafeAreaView, RefreshControl } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, RefreshControl } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { CheckCircle2, XCircle, Clock, Pill, Bell, Download } from 'lucide-react-native';
 import { fetchWithAuth } from '../../lib/fetchWithAuth';
-import { syncDoseNotifications, cancelDoseNotification } from '../../lib/doseNotifications';
+import { syncDoseNotifications, cancelDoseNotification, scheduleSnoozeNotification } from '../../lib/doseNotifications';
 import { useAuthToken, usePatientIdentity } from '../../hooks/stubs';
 import { Stack } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -174,6 +175,9 @@ export default function MedicationsPage() {
     const snoozeDurationMs = 15 * 60 * 1000;
     const snoozedUntilDate = new Date(Date.now() + snoozeDurationMs);
     const snoozeTimeStr = `${snoozedUntilDate.getHours().toString().padStart(2, '0')}:${snoozedUntilDate.getMinutes().toString().padStart(2, '0')}`;
+    const existingItem =
+      [...(adherence?.overdue || []), ...(adherence?.pending || []), ...(adherence?.dueNow || []), ...(adherence?.all || [])]
+        .find((item: any) => item?.adherence_id === adherenceId) || null;
 
     setAdherence((prev: any) => {
       if (!prev) return prev;
@@ -215,7 +219,15 @@ export default function MedicationsPage() {
       });
       const data = await res.json();
       if (data.success) {
-        await cancelDoseNotification(adherenceId);
+        const recordForNotif = existingItem || data.adherence;
+        const parsedServerDate = data.snoozed_until ? new Date(data.snoozed_until) : null;
+        const targetSnoozeDate =
+          parsedServerDate && !Number.isNaN(parsedServerDate.getTime()) && parsedServerDate.getTime() > Date.now()
+            ? parsedServerDate
+            : snoozedUntilDate;
+        if (recordForNotif) {
+          await scheduleSnoozeNotification(recordForNotif, targetSnoozeDate);
+        }
         await fetchData(true);
       } else {
         showAlert('Snooze Failed', data.error || 'Failed to snooze reminder');
@@ -344,14 +356,15 @@ export default function MedicationsPage() {
     });
   })();
 
-  const scheduledCount = stats?.todayScheduled ?? 0;
-  const takenCount = stats?.todayTaken ?? 0;
-  const skippedCount = stats?.todaySkipped ?? 0;
-  const remainingCount = Math.max(0, scheduledCount - takenCount - skippedCount);
+  const completedTakenCount = completedTodayItems.filter((item: any) => item?.is_taken || item?.status === 'taken').length;
+  const completedSkippedCount = completedTodayItems.filter((item: any) => item?.is_skipped || item?.status === 'skipped').length;
+  const takenCount = Math.max(stats?.todayTaken ?? 0, completedTakenCount);
+  const skippedCount = Math.max(stats?.todaySkipped ?? 0, completedSkippedCount);
+  const remainingCount = dueItems.length + snoozedItems.length;
 
   return (
-    <SafeAreaView style={styles.container}>
-      <Stack.Screen options={{ title: 'Medications', headerStyle: { backgroundColor: COLORS.background }, headerShadowVisible: false, headerTintColor: COLORS.text, headerTitleStyle: { fontFamily: FONTS.bold } }} />
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <Stack.Screen options={{ title: 'Medications' }} />
       <ScrollView 
         contentContainerStyle={styles.scrollContent}
         refreshControl={
@@ -474,10 +487,10 @@ const styles = StyleSheet.create({
   medHeader: { flexDirection: 'row', alignItems: 'flex-start' },
   medIconContainer: { width: 48, height: 48, borderRadius: 12, backgroundColor: COLORS.primaryLight, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
   medIconContainerSnoozed: { backgroundColor: COLORS.amberLight },
-  medInfo: { flex: 1 },
+  medInfo: { flex: 1, minWidth: 0 },
   medName: { fontSize: 16, fontFamily: FONTS.bold, color: COLORS.text, marginBottom: 4 },
-  medDosageRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 6 },
-  medDosage: { fontSize: 13, color: '#059669', fontFamily: FONTS.medium },
+  medDosageRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 4, marginBottom: 6 },
+  medDosage: { flex: 1, flexShrink: 1, fontSize: 13, color: '#059669', fontFamily: FONTS.medium, lineHeight: 18 },
   timeRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
   timeText: { fontSize: 12, color: COLORS.gray, fontFamily: FONTS.medium, marginLeft: 2 },
   snoozedTag: { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.amberLight, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, marginLeft: 4 },

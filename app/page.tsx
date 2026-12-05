@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Loading from '@/app/components/Loading';
 import CustomCursor from '@/app/components/CustomCursor';
 import Footer from '@/app/components/Footer';
+import { filterVisibleDoctors } from '@/lib/doctorVisibility';
 
 // Hook imports
 import { useVoiceToText } from '@/app/hooks/useVoiceToText';
@@ -109,16 +110,21 @@ function LandingOrchestrator() {
       });
       const data = await response.json();
       if (data.success && data.doctors?.length > 0) {
+        const visibleDoctors = filterVisibleDoctors<DoctorRecommendation>(data.doctors);
+        if (visibleDoctors.length === 0) {
+          translate('No doctors found. Please try describing your symptoms in more detail.').then(msg => alert(msg));
+          return;
+        }
         try {
           const doctorsWithNames = await Promise.all(
-            data.doctors.map(async (doc: DoctorRecommendation) => {
+            visibleDoctors.map(async (doc: DoctorRecommendation) => {
               const displayName = await transliterateName(doc.name);
               return { ...doc, displayName };
             })
           );
           setDoctors(doctorsWithNames);
         } catch {
-          setDoctors(data.doctors);
+          setDoctors(visibleDoctors);
         }
       } else if (data.success && data.doctors?.length === 0) {
         translate('No doctors found. Please try describing your symptoms in more detail.').then(msg => alert(msg));
